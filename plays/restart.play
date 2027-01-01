@@ -1,0 +1,11 @@
+# Verify restart resets HP, braziers, and playing state cleanly
+seed 7
+tap begin
+hold ahead+dash 15
+tap strike
+wait 30
+tap restart
+wait 30
+expect state = playing
+expect hp = 5
+expect braziers = 0

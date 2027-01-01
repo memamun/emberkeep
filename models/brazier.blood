@@ -1,0 +1,87 @@
+/// Ancient Sun Brazier: carved octagonal stone plinth holding a hammered bronze fire-bowl with four sun-fang brackets.
+namespace models
+
+@derive(Copy)
+pub struct Brazier {}
+
+priv const PLINTH_SIDE: [(f32, f32); 11] = [
+    (0.0, 0.0), (0.64, 0.0), (0.64, 0.14), (0.52, 0.20), (0.46, 0.30),
+    (0.42, 0.74), (0.50, 0.82), (0.56, 0.88), (0.56, 0.98), (0.46, 1.00), (0.0, 1.00),
+]
+
+priv const BOWL_SIDE: [(f32, f32); 11] = [
+    (0.0, 0.94), (0.38, 0.94), (0.54, 1.04), (0.64, 1.18), (0.68, 1.32),
+    (0.62, 1.34), (0.56, 1.24), (0.44, 1.12), (0.28, 1.06), (0.0, 1.05), (0.0, 0.94),
+]
+
+priv fn plinth_sdf(p: carve.V3) -> f32 {
+    let base = carve.sdf_lathe(p, PLINTH_SIDE) - 0.004
+    let flute = carve.sdf_capsule(carve.ring(p, 8.0), carve.at3(0.46, 0.32, 0.0), carve.at3(0.43, 0.72, 0.0), 0.045)
+    let carved = carve.sdf_smax_cubic(base, -flute, 0.010)
+    // Four corner buttress ribs
+    let q = carve.ring(p, 4.0)
+    let rib = carve.sdf_round_box(q.sub(carve.at3(0.48, 0.52, 0.0)), carve.at3(0.09, 0.32, 0.055), 0.018)
+    carve.sdf_smin_cubic(carved, rib, 0.020)
+}
+
+priv fn bowl_sdf(p: carve.V3) -> f32 {
+    let cup = carve.sdf_lathe(p, BOWL_SIDE) - 0.004
+    let q = carve.ring(p, 4.0)
+    // Four curled sun-crest prongs rising around the rim
+    let prong = carve.sdf_capsule(q, carve.at3(0.56, 1.02, 0.0), carve.at3(0.72, 1.36, 0.0), 0.048)
+    let finial = carve.sdf_ellipsoid(q.sub(carve.at3(0.73, 1.41, 0.0)), carve.at3(0.055, 0.075, 0.045))
+    let rim_ring = carve.sdf_torus(p.sub(carve.at3(0.0, 1.31, 0.0)), 0.65, 0.028)
+    let all = carve.sdf_smin_cubic(cup, prong, 0.016)
+    all = carve.sdf_smin_cubic(all, finial, 0.014)
+    carve.sdf_smin_cubic(all, rim_ring, 0.010)
+}
+
+priv fn coals_sdf(p: carve.V3) -> f32 {
+    let mound = carve.sdf_ellipsoid(p.sub(carve.at3(0.0, 1.08, 0.0)), carve.at3(0.42, 0.11, 0.42))
+    let lump = carve.sdf_flakes(p.mul(10.0), 19u32, 0.35, 0.0)
+    mound + lump * 0.025
+}
+
+impl carve.Shape for Brazier {
+    fn room(f: Self) -> (carve.V3, carve.V3) {
+        (carve.at3(-0.88, -0.04, -0.88), carve.at3(0.88, 1.56, 0.88))
+    }
+    fn grain(f: Self) -> f32 { 0.012 }
+    fn body(f: Self, p: carve.V3) -> f32 {
+        carve.low(plinth_sdf(p), carve.low(bowl_sdf(p), coals_sdf(p)))
+    }
+    fn zone(f: Self, p: carve.V3) -> u32 {
+        let bp = plinth_sdf(p)
+        let bb = bowl_sdf(p)
+        let bc = coals_sdf(p)
+        if bc < bp && bc < bb { 2 } else if bb < bp { 1 } else { 0 }
+    }
+    fn dist(f: Self, p: carve.V3) -> f32 {
+        let z = f.zone(p)
+        if z == 0 {
+            stone_dist(f.body(p), p, 14u32)
+        } else if z == 1 {
+            let hammer = carve.cells(p.mul(38.0), 11u32)
+            f.body(p) + 0.0014 * carve.ramp(0.1, 0.7, hammer)
+        } else {
+            let ash = carve.layers(p.mul(14.0), 33u32, 3u32)
+            f.body(p) + 0.004 * ash
+        }
+    }
+    fn paint(f: Self, at: carve.Place) -> carve.Paint {
+        let z = f.zone(at.p)
+        if z == 0 {
+            stone_paint(at, 0.0, 0.05, 14u32)
+        } else if z == 1 {
+            bronze_paint(at, 21u32)
+        } else {
+            let heat = carve.layers(at.p.mul(12.0), 7u32, 3u32)
+            let char = carve.V3.srgb(26u8, 22u8, 20u8)
+            let ash = carve.V3.srgb(74u8, 66u8, 60u8)
+            let ember = carve.V3.srgb(210u8, 84u8, 24u8)
+            let col = carve.blend(char, ash, carve.ramp(-0.3, 0.3, heat))
+            col = carve.blend(col, ember, carve.ramp(0.18, 0.45, heat) * 0.45)
+            carve.Paint { color: col, rough: 0.94, metal: 0.0 }
+        }
+    }
+}

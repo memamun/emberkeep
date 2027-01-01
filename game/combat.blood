@@ -1,0 +1,218 @@
+/// Sentinel enemy state, navigation via kit.Ways/Herd, telegraphed mace slams, and Ember Shard drops.
+namespace game
+
+@derive(Copy, Eq, Show)
+enum FoeMode { Dormant, Hunt, Windup, Recover, Stagger, Dead }
+
+struct Sentinel {
+    walker: kit.Walker
+    actor: kit.Actor
+    boss: bool = false
+    hp: i32 = 3
+    max_hp: i32 = 3
+    mode: FoeMode = .Hunt
+    timer: u32 = 0
+    cooldown: u32 = 30
+    yaw: f32 = 0.0
+    slam_at: kit.Vec3 = kit.Vec3 {}
+    slam_radius: f32 = 2.6
+    flash: u32 = 0
+    died_at: u32 = 0
+    slam_fx_at: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+struct Shard {
+    at: kit.Vec3
+    active: bool = true
+    born: u32 = 0
+}
+
+const SLAM_HIT_STEP: u32 = 61
+const SLAM_LOCK_STEP: u32 = 32
+const STRIKE_TOTAL_STEPS: u32 = 93
+const HIT_TOTAL_STEPS: u32 = 45
+const FALL_TOTAL_STEPS: u32 = 72
+
+fn make_sentinel(at: kit.Vec3, boss: bool, level: [kit.Solid], yaw: f32) -> Sentinel {
+    let tall = if boss { 3.15f32 } else { 2.38f32 }
+    let w = kit.walker(at)
+    w.radius = if boss { 0.55 } else { 0.45 }
+    w.step(kit.Vec3 {}, false, false, level)
+    let a = kit.actor("sentinel.glb", tall, w.at)
+    a.ground(level)
+    a.play("Idle")
+    let dir = kit.way_of(yaw, 0.0)
+    a.step(w.at, dir)
+    let hp = if boss { 7i32 } else { 3i32 }
+    Sentinel {
+        walker: w,
+        actor: a,
+        boss,
+        hp,
+        max_hp: hp,
+        mode: if boss { .Dormant } else { .Hunt },
+        yaw,
+        slam_at: w.at,
+        slam_radius: if boss { 3.45 } else { 2.55 },
+    }
+}
+
+fn step_sentinels(mut g: Play, mut s: kit.Sound) {
+    let hero_at = g.hero.at
+    g.ways.lead_to(hero_at)
+
+    // Build positions list for active hunting sentinels so Herd spaces them cleanly
+    let places: Vec<kit.Vec3> = []
+    for f in g.foes { places.push(f.walker.at) }
+    let go = g.herd.step(g.ways, places)
+
+    for k in 0..g.foes.len() {
+        let f = g.foes[k].clone()
+        if f.flash > 0 { f.flash -= 1 }
+        if f.cooldown > 0 { f.cooldown -= 1 }
+        f.timer += 1
+
+        if f.mode == .Dead {
+            let clamped = if f.timer > FALL_TOTAL_STEPS { FALL_TOTAL_STEPS } else { f.timer }
+            f.actor.ground(g.level)
+            f.actor.act("Fall", clamped)
+            f.actor.step(f.walker.at, kit.way_of(f.yaw, 0.0))
+            g.foes[k] = f
+            continue
+        }
+
+        if f.mode == .Dormant {
+            f.walker.step(kit.Vec3 {}, false, false, g.level)
+            f.actor.ground(g.level)
+            f.actor.play("Idle")
+            let to_hero = hero_at.minus(f.walker.at).level()
+            if to_hero.length() > 0.2 {
+                f.yaw = kit.turn_towards(f.yaw, kit.yaw_of(to_hero), 0.04)
+            }
+            f.actor.step(f.walker.at, kit.way_of(f.yaw, 0.0))
+            g.foes[k] = f
+            continue
+        }
+
+        if f.mode == .Stagger {
+            f.walker.steer.speed = 2.0
+            f.walker.step(kit.Vec3 {}, false, false, g.level)
+            f.actor.ground(g.level)
+            f.actor.act("Hit", f.timer)
+            f.actor.step(f.walker.at, kit.way_of(f.yaw, 0.0))
+            if f.timer >= HIT_TOTAL_STEPS {
+                f.mode = .Hunt
+                f.timer = 0
+                f.cooldown = 24
+            }
+            g.foes[k] = f
+            continue
+        }
+
+        if f.mode == .Windup {
+            f.walker.step(kit.Vec3 {}, false, false, g.level)
+            f.actor.ground(g.level)
+            f.actor.act("Strike", f.timer)
+            if f.timer < SLAM_LOCK_STEP {
+                let to_hero = hero_at.minus(f.walker.at).level()
+                if to_hero.length() > 0.1 {
+                    f.yaw = kit.turn_towards(f.yaw, kit.yaw_of(to_hero), 0.09)
+                }
+                let ahead = kit.way_of(f.yaw, 0.0)
+                f.slam_at = f.walker.at.plus(ahead.times(if f.boss { 1.9 } else { 1.45 }))
+            }
+            f.actor.step(f.walker.at, kit.way_of(f.yaw, 0.0))
+
+            if f.timer == SLAM_HIT_STEP {
+                f.slam_fx_at = g.clock
+                s.play(.Own(S_SLAM), kit.How { loud: if f.boss { 0.95 } else { 0.72 }, at: .Some(f.slam_at), reach: 34.0 })
+                let dist = hero_at.minus(f.slam_at).level().length()
+                let dy = (hero_at.y - f.slam_at.y).abs()
+                if dist <= f.slam_radius && dy < 0.85 && g.invuln == 0 && g.dash_timer == 0 {
+                    damage_hero(mut g, f.slam_at, mut s)
+                } else if dist <= f.slam_radius + 1.5 && dy < 1.2 {
+                    // Near miss shake
+                    g.hit.lands(0.25)
+                }
+            }
+            if f.timer >= STRIKE_TOTAL_STEPS {
+                f.mode = .Hunt
+                f.timer = 0
+                f.cooldown = if f.boss { 36 } else { 52 }
+            }
+            g.foes[k] = f
+            continue
+        }
+
+        // Hunt mode
+        let to_hero = hero_at.minus(f.walker.at)
+        let flat_dist = to_hero.level().length()
+        let dy = (to_hero.y).abs()
+        let attack_range = if f.boss { 2.85f32 } else { 2.25f32 }
+        if flat_dist <= attack_range && dy < 1.5 && f.cooldown == 0 {
+            f.mode = .Windup
+            f.timer = 0
+            f.yaw = kit.yaw_of(to_hero.level())
+            f.slam_at = f.walker.at.plus(kit.way_of(f.yaw, 0.0).times(if f.boss { 1.9 } else { 1.45 }))
+            f.actor.ground(g.level)
+            f.actor.act("Strike", 0)
+            f.actor.step(f.walker.at, kit.way_of(f.yaw, 0.0))
+            s.play(.Own(S_WARN), kit.How { loud: 0.65, at: .Some(f.walker.at), reach: 28.0 })
+            g.foes[k] = f
+            continue
+        }
+
+        let speed = if f.boss { 3.1f32 } else if flat_dist > 7.0 { 2.6 } else { 1.9 }
+        f.walker.steer.speed = speed
+        let wish = go[k]
+        if wish.level().length() < 0.05 && flat_dist > 1.8 {
+            // Fallback direct steering when off navmesh edge
+            wish = to_hero.level().unit_or(kit.Vec3 {})
+        }
+        f.walker.step(wish, false, false, g.level)
+
+        let look_dir = g.herd.looks(k)
+        if look_dir.level().length() > 0.05 {
+            f.yaw = kit.turn_towards(f.yaw, kit.yaw_of(look_dir), 0.14)
+        } else if flat_dist > 0.2 {
+            f.yaw = kit.turn_towards(f.yaw, kit.yaw_of(to_hero.level()), 0.10)
+        }
+        let moving = f.walker.steer.velocity.level().length()
+        f.actor.ground(g.level)
+        if moving > 2.2 {
+            f.actor.stride("Run", 1.178, 0.8, 0.0)
+            if f.actor.passes("Run", 0.8, [0.03, 0.43]) {
+                s.play(.Own(S_FOOTSTEP), kit.How { loud: 0.45, pitch: 0.72, at: .Some(f.walker.at), reach: 22.0 })
+            }
+        } else if moving > 0.25 {
+            f.actor.stride("Walk", 0.568, 1.133, 0.0)
+            if f.actor.passes("Walk", 1.133, [0.15, 0.72]) {
+                s.play(.Own(S_FOOTSTEP), kit.How { loud: 0.35, pitch: 0.75, at: .Some(f.walker.at), reach: 20.0 })
+            }
+        } else {
+            f.actor.play("Idle")
+        }
+        f.actor.step(f.walker.at, kit.way_of(f.yaw, 0.0))
+        g.foes[k] = f
+    }
+}
+
+fn damage_hero(mut g: Play, from: kit.Vec3, mut s: kit.Sound) {
+    if g.invuln > 0 || g.state != .Playing { return }
+    g.hp -= 1
+    g.invuln = 60
+    g.hero_hit_timer = 1
+    g.hurt_at = g.clock
+    let push = g.hero.at.minus(from).level().unit_or(kit.AHEAD)
+    g.hero.steer.velocity = push.times(7.5).plus(kit.UP.times(3.2))
+    g.hit.lands(0.85)
+    s.play(.Own(S_CLANG), kit.How { loud: 0.75, pitch: 0.72 })
+    if g.hp <= 0 {
+        g.hp = 0
+        g.state = .Lost
+        g.ended_at = g.clock
+        g.hero_fall_timer = 1
+        s.play(.Lose, kit.How { loud: 0.8 })
+    }
+}

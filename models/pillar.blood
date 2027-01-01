@@ -1,0 +1,44 @@
+/// Weathered fluted bastion column with stepped pedestal and carved capital.
+namespace models
+
+@derive(Copy)
+pub struct Pillar {}
+
+priv const SHAFT_SIDE: [(f32, f32); 15] = [
+    (0.0, 0.0), (0.62, 0.0), (0.62, 0.18), (0.52, 0.24), (0.48, 0.34),
+    (0.39, 0.44), (0.37, 2.00), (0.34, 3.35), (0.38, 3.45), (0.46, 3.56),
+    (0.56, 3.68), (0.62, 3.82), (0.62, 4.00), (0.52, 4.04), (0.0, 4.04),
+]
+
+impl carve.Shape for Pillar {
+    fn room(f: Self) -> (carve.V3, carve.V3) {
+        (carve.at3(-0.78, -0.05, -0.78), carve.at3(0.78, 4.18, 0.78))
+    }
+    fn grain(f: Self) -> f32 { 0.018 }
+    fn body(f: Self, p: carve.V3) -> f32 {
+        let base_plinth = carve.sdf_round_box(p.sub(carve.at3(0.0, 0.10, 0.0)), carve.at3(0.60, 0.10, 0.60), 0.025)
+        let cap_slab = carve.sdf_round_box(p.sub(carve.at3(0.0, 3.92, 0.0)), carve.at3(0.60, 0.11, 0.60), 0.025)
+        let shaft = carve.sdf_lathe(p, SHAFT_SIDE) - 0.005
+        let flute = carve.sdf_capsule(carve.ring(p, 12.0), carve.at3(0.41, 0.52, 0.0), carve.at3(0.36, 3.26, 0.0), 0.036)
+        let drum_cut = carve.sdf_torus(p.sub(carve.at3(0.0, 1.90, 0.0)), 0.37, 0.014)
+        let carved = carve.sdf_smax_cubic(shaft, -flute, 0.010)
+        carved = carve.sdf_smax_cubic(carved, -drum_cut, 0.008)
+        let whole = carve.sdf_smin_cubic(carved, base_plinth, 0.015)
+        whole = carve.sdf_smin_cubic(whole, cap_slab, 0.015)
+        // Subtle chip on upper west edge of capital so no two columns feel sterile
+        let chip = carve.sdf_ellipsoid(p.sub(carve.at3(-0.54, 3.95, 0.42)), carve.at3(0.18, 0.16, 0.22))
+        carve.sdf_smax_cubic(whole, -chip, 0.018)
+    }
+    fn dist(f: Self, p: carve.V3) -> f32 {
+        stone_dist(f.body(p), p, 41u32)
+    }
+    fn paint(f: Self, at: carve.Place) -> carve.Paint {
+        let p = at.p
+        let collar = (p.y - 3.45).abs() < 0.03 || (p.y - 0.38).abs() < 0.03
+        if collar {
+            bronze_paint(at, 45u32)
+        } else {
+            stone_paint(at, 0.0, 0.12, 41u32)
+        }
+    }
+}

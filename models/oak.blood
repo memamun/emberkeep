@@ -1,0 +1,17 @@
+/// Gnarled twilight oak beside the bastion court.
+namespace models
+
+pub fn oak() -> carve.Tree {
+    carve.Tree {
+        seed: 77,
+        high: 11.5,
+        wide: 12.5,
+        clear: 2.3,
+        thick: 0.95,
+        twigs: 950,
+        cards: 580,
+        card: 1.05,
+        shoots: 140,
+        autumn: 0xC87D28,
+    }
+}

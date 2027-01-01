@@ -1,0 +1,285 @@
+/// Clockwork Brass & Basalt Sentinel: towering armoured colossus with furnace core, shield gauntlet, and flanged mace.
+namespace models
+
+@derive(Copy)
+pub struct Sentinel {}
+
+impl carve.Shape for Sentinel {
+    fn figure(f: Self) -> Option<carve.Figure> {
+        let mace_ready: Vec<carve.Do> = [
+            .Turn("arm.R.lower", -24.0, 0.0, 0.0),
+            .Turn("arm.L.lower", -30.0, 0.0, 0.0),
+        ]
+        let idle = mace_ready.clone()
+        idle.push(.Swing("chest", (2.5, 0.0, 0.0), 1, 0.0))
+        idle.push(.Swing("head", (-2.0, 0.0, 0.0), 1, 0.12))
+
+        let walk = mace_ready.clone()
+        walk.push(.Swing("chest", (0.0, -6.0, 2.5), 1, 0.32))
+        walk.push(.Swing("head", (0.0, 6.0, -2.5), 1, 0.32))
+
+        let run: Vec<carve.Do> = [
+            .Swing("chest", (5.0, -9.0, 3.0), 1, 0.25),
+            .Swing("head", (-4.0, 9.0, -3.0), 1, 0.25),
+        ]
+
+        let guard = carve.Key { at: 0.0, does: mace_ready.clone() }
+        let ready: Vec<carve.Do> = [.Stand]
+        for d in mace_ready { ready.push(d.clone()) }
+
+        .Some(carve.Figure {
+            lines: [
+                carve.Line { name: "back", does: .Back, points: [(0.0, 1.05, 0.0), (0.0, 1.32, 0.0), (0.0, 1.66, 0.02)], thick: 0.22 },
+                carve.Line { name: "neck", does: .Neck, points: [(0.0, 1.84, 0.04), (0.0, 2.24, 0.05)], thick: 0.14, zone: 1 },
+                carve.Line { name: "leg", does: .Leg, both: true, points: [(0.20, 1.02, 0.0), (0.21, 0.56, 0.06), (0.21, 0.05, -0.07), (0.21, 0.02, 0.14)], thick: 0.10, zone: 2 },
+                carve.Line { name: "arm.L", does: .Arm, points: [(0.42, 1.64, 0.0), (0.50, 1.24, -0.05), (0.54, 0.90, 0.12)], thick: 0.095, zone: 3 },
+                carve.Line { name: "arm.R", does: .Arm, points: [(-0.42, 1.64, 0.0), (-0.50, 1.24, -0.05), (-0.54, 0.90, 0.12)], thick: 0.095, zone: 4 },
+                carve.Line { name: "mace", on: "arm.R", does: .Stiff, points: [(-0.54, 0.90, 0.12), (-0.54, 0.88, 0.68)], thick: 0.06, zone: 5 },
+            ]
+            moves: [
+                .RestWith("Idle", idle),
+                .GoWith("Walk", .Walk, 1.35, walk),
+                .GoWith("Run", .Trot, 2.8, run),
+                .Act("Strike", 1.55, [
+                    guard.clone(),
+                    carve.Key { at: 0.34, does: [
+                        .Body(0.0, 0.02, -0.08),
+                        .Turn("chest", -14.0, -26.0, 0.0),
+                        .Turn("head", 10.0, 22.0, 0.0),
+                        .Put("arm.R", (-0.42, 2.04, 0.06)),
+                        .Elbow("arm.R", (-0.9, 0.2, -0.4)),
+                        .Put("arm.L", (0.48, 1.20, 0.36)),
+                    ] },
+                    carve.Key { at: 0.78, does: [
+                        .Body(0.0, 0.04, -0.10),
+                        .Turn("chest", -18.0, -30.0, 0.0),
+                        .Turn("head", 12.0, 25.0, 0.0),
+                        .Put("arm.R", (-0.28, 2.26, 0.18)),
+                        .Elbow("arm.R", (-0.8, 0.3, -0.3)),
+                        .Put("arm.L", (0.44, 1.16, 0.42)),
+                    ] },
+                    carve.Key { at: 0.92, comes: .Through, does: [
+                        .Body(0.0, -0.14, 0.10),
+                        .Turn("chest", 18.0, 14.0, 0.0),
+                        .Turn("head", -10.0, -10.0, 0.0),
+                        .Put("arm.R", (-0.24, 1.38, 0.66)),
+                    ] },
+                    carve.Key { at: 1.02, comes: .Hard, does: [
+                        .Body(0.0, -0.28, 0.20),
+                        .Put("leg.L", (0.24, 0.02, 0.42)),
+                        .Turn("chest", 30.0, 16.0, 0.0),
+                        .Turn("head", -16.0, -12.0, 0.0),
+                        .Put("arm.R", (-0.24, 0.64, 0.66)),
+                        .Turn("arm.R.hand", 55.0, 0.0, 0.0),
+                        .Elbow("arm.R", (-0.7, -0.1, -0.4)),
+                        .Put("arm.L", (0.50, 0.95, -0.04)),
+                    ] },
+                    carve.Key { at: 1.24, does: [
+                        .Body(0.0, -0.24, 0.16),
+                        .Turn("chest", 24.0, 12.0, 0.0),
+                        .Put("arm.R", (-0.28, 0.76, 0.58)),
+                        .Turn("arm.R.hand", 45.0, 0.0, 0.0),
+                    ] },
+                    carve.Key { at: 1.34, does: [
+                        .Free("arm.R"),
+                        .Free("arm.L"),
+                        .Free("leg.L"),
+                        .Turn("arm.R.hand", 15.0, 0.0, 0.0),
+                        .Body(0.0, -0.10, 0.06),
+                        .Turn("chest", 10.0, 4.0, 0.0),
+                    ] },
+                    carve.Key { at: 1.55, does: ready.clone() },
+                ]),
+                .Act("Hit", 0.75, [
+                    guard.clone(),
+                    carve.Key { at: 0.18, does: [
+                        .Body(0.0, -0.08, -0.18),
+                        .Turn("chest", -22.0, -18.0, 8.0),
+                        .Turn("head", -14.0, 12.0, 0.0),
+                        .Put("arm.R", (-0.64, 1.15, -0.10)),
+                        .Put("arm.L", (0.56, 1.32, 0.28)),
+                    ] },
+                    carve.Key { at: 0.45, does: [
+                        .Body(0.0, -0.04, -0.08),
+                        .Turn("chest", -8.0, -6.0, 0.0),
+                    ] },
+                    carve.Key { at: 0.75, does: ready.clone() },
+                ]),
+                .Act("Fall", 1.20, [
+                    guard.clone(),
+                    carve.Key { at: 0.28, does: [
+                        .Body(0.0, -0.28, -0.15),
+                        .Turn("chest", -18.0, 10.0, 0.0),
+                        .Put("arm.R", (-0.68, 0.85, -0.25)),
+                        .Put("arm.L", (0.66, 0.90, -0.15)),
+                    ] },
+                    carve.Key { at: 0.72, comes: .Even, does: [
+                        .Body(0.0, -0.70, -0.42),
+                        .Turn("hips", -62.0, 0.0, 0.0),
+                        .Turn("chest", -10.0, 0.0, 0.0),
+                        .Put("leg.L", (0.28, 0.06, 0.36)),
+                        .Put("leg.R", (-0.28, 0.06, 0.36)),
+                        .Put("arm.R", (-0.75, 0.34, -0.78)),
+                        .Put("arm.L", (0.72, 0.34, -0.74)),
+                    ] },
+                    carve.Key { at: 1.05, comes: .Hard, does: [
+                        .Body(0.0, -0.80, -0.56),
+                        .Turn("hips", -88.0, 0.0, 0.0),
+                        .Turn("chest", 0.0, 0.0, 0.0),
+                        .Turn("head", 8.0, -14.0, 0.0),
+                        .Put("leg.L", (0.28, 0.08, 0.42)),
+                        .Put("leg.R", (-0.28, 0.08, 0.42)),
+                        .Put("arm.R", (-0.78, 0.28, -0.86)),
+                        .Put("arm.L", (0.76, 0.28, -0.82)),
+                    ] },
+                    carve.Key { at: 1.20, does: [
+                        .Body(0.0, -0.80, -0.56),
+                        .Turn("hips", -88.0, 0.0, 0.0),
+                    ] },
+                ]),
+            ]
+        })
+    }
+
+    fn room(f: Self) -> (carve.V3, carve.V3) {
+        (carve.at3(-0.85, -0.05, -0.45), carve.at3(0.85, 2.55, 0.98))
+    }
+    fn grain(f: Self) -> f32 { 0.011 }
+
+    fn body(f: Self, p: carve.V3) -> f32 {
+        let q = carve.at3(p.x.abs(), p.y, p.z)
+        let d = s_torso(q, p)
+        d = carve.low(d, s_helm(q, p))
+        d = carve.low(d, s_legs(q))
+        d = carve.low(d, s_arm(q))
+        d = carve.low(d, s_shield(p))
+        carve.low(d, s_mace(p))
+    }
+
+    fn zone(f: Self, p: carve.V3) -> u32 {
+        let q = carve.at3(p.x.abs(), p.y, p.z)
+        if p.x < -0.34 && p.z > 0.20 && p.y < 1.15 { return 5 }
+        if q.x < 0.36 && q.y < 1.08 && s_legs(q) < s_torso(q, p) { return 2 }
+        if p.x > 0.30 && s_arm(q) < s_torso(q, p) || s_shield(p) < 0.02 { return 3 }
+        if p.x < -0.30 && s_arm(q) < s_torso(q, p) { return 4 }
+        if p.y > 1.79 { 1 } else { 0 }
+    }
+
+    fn dist(f: Self, p: carve.V3) -> f32 {
+        let hammer = carve.layers(p.mul(18.0), 53u32, 3u32)
+        let score = carve.Noise { seed: 59 }.perlin3(p.x * 65.0 + p.y * 110.0, p.y * 15.0, p.z * 55.0).value
+        f.body(p) + 0.0012 * hammer + 0.0006 * carve.ramp(0.14, 0.45, score)
+    }
+
+    fn paint(f: Self, at: carve.Place) -> carve.Paint {
+        let p = at.p
+        let ax = p.x.abs()
+        let z = f.zone(p)
+        // Glowing furnace grate in chest front
+        if z == 0 && p.z > 0.14 && ax < 0.16 && p.y > 1.24 && p.y < 1.56 {
+            let slat = (p.y * 42.0).sin()
+            if slat > 0.1 {
+                return carve.Paint {
+                    color: carve.V3.srgb(255u8, 125u8, 36u8),
+                    rough: 0.35,
+                    metal: 0.0,
+                }
+            }
+            return iron_paint(at, 61u32)
+        }
+        // Visor slit glow
+        if z == 1 && p.z > 0.09 && (p.y - 2.02).abs() < 0.025 && ax < 0.11 {
+            return carve.Paint {
+                color: carve.V3.srgb(255u8, 148u8, 42u8),
+                rough: 0.30,
+                metal: 0.0,
+            }
+        }
+        // Brass trim on pauldrons, chest ridge, knee rims, mace flanges, and crown horns
+        let is_brass = (z == 0 && (p.y > 1.66 || (p.y - 1.14).abs() < 0.04))
+            || (z == 1 && (ax > 0.13 || p.y > 2.16))
+            || (z == 2 && (p.y - 0.56).abs() < 0.05)
+            || (z == 3 && p.y > 1.48)
+            || (z == 4 && p.y > 1.48)
+            || (z == 5 && p.z > 0.44)
+        if is_brass {
+            bronze_paint(at, 63u32)
+        } else if z == 2 && p.y < 0.25 {
+            stone_paint(at, 0.0, 0.0, 67u32)
+        } else {
+            iron_paint(at, 61u32)
+        }
+    }
+}
+
+priv fn s_shell(p: carve.V3, x: f32, y: f32, z: f32, a: f32, b: f32, c: f32) -> f32 {
+    carve.sdf_ellipsoid(p.sub(carve.at3(x, y, z)), carve.at3(a, b, c))
+}
+
+priv fn s_torso(q: carve.V3, p: carve.V3) -> f32 {
+    // Broad barrel chest + tapered armoured waist
+    let waist = carve.sdf_cylinder(q, carve.at3(0.0, 1.00, 0.0), carve.at3(0.0, 1.25, 0.0), 0.22) - 0.02
+    let chest = carve.sdf_round_box(q.sub(carve.at3(0.0, 1.48, 0.01)), carve.at3(0.32, 0.24, 0.20), 0.05)
+    let breast = s_shell(q, 0.0, 1.44, 0.08, 0.27, 0.22, 0.17)
+    let collar = carve.sdf_torus(q.sub(carve.at3(0.0, 1.74, 0.02)), 0.24, 0.055)
+    let belt = carve.sdf_round_box(q.sub(carve.at3(0.0, 1.04, 0.0)), carve.at3(0.26, 0.06, 0.22), 0.025)
+    // Back furnace smokestack
+    let stack = carve.sdf_cylinder(q, carve.at3(0.14, 1.48, -0.18), carve.at3(0.16, 1.88, -0.22), 0.058) - 0.008
+    let d = carve.sdf_smin_cubic(waist, chest, 0.04)
+    d = carve.sdf_smin_cubic(d, breast, 0.03)
+    d = carve.low(d, collar)
+    d = carve.low(d, belt)
+    carve.low(d, stack)
+}
+
+priv fn s_helm(q: carve.V3, p: carve.V3) -> f32 {
+    let head = carve.sdf_round_box(q.sub(carve.at3(0.0, 2.02, 0.04)), carve.at3(0.15, 0.19, 0.16), 0.04)
+    let brow = carve.sdf_round_box(q.sub(carve.at3(0.0, 2.10, 0.13)), carve.at3(0.16, 0.05, 0.09), 0.02)
+    let horn = carve.sdf_capsule(q, carve.at3(0.14, 2.10, 0.03), carve.at3(0.26, 2.34, -0.02), 0.036)
+    let crest = carve.sdf_round_box(q.sub(carve.at3(0.0, 2.24, 0.01)), carve.at3(0.032, 0.09, 0.15), 0.015)
+    let d = carve.sdf_smin_cubic(head, brow, 0.02)
+    d = carve.sdf_smin_cubic(d, horn, 0.02)
+    carve.low(d, crest)
+}
+
+priv fn s_legs(q: carve.V3) -> f32 {
+    let thigh = carve.sdf_capsule(q, carve.at3(0.21, 1.02, 0.0), carve.at3(0.21, 0.56, 0.06), 0.12)
+    let knee = carve.sdf_round_box(q.sub(carve.at3(0.21, 0.56, 0.10)), carve.at3(0.115, 0.10, 0.10), 0.03)
+    let shin = carve.sdf_capsule(q, carve.at3(0.21, 0.54, 0.06), carve.at3(0.21, 0.12, -0.05), 0.10)
+    let foot = carve.sdf_round_box(q.sub(carve.at3(0.21, 0.06, 0.06)), carve.at3(0.125, 0.06, 0.18), 0.025)
+    let d = carve.sdf_smin_cubic(thigh, knee, 0.025)
+    d = carve.sdf_smin_cubic(d, shin, 0.025)
+    carve.low(d, foot)
+}
+
+priv fn s_arm(q: carve.V3) -> f32 {
+    // Stepped layered pauldron with angled ridge
+    let p_top = carve.sdf_round_box(q.sub(carve.at3(0.43, 1.71, 0.0)), carve.at3(0.17, 0.11, 0.18), 0.045)
+    let p_mid = carve.sdf_round_box(q.sub(carve.at3(0.46, 1.59, 0.0)), carve.at3(0.15, 0.07, 0.16), 0.035)
+    let p_ridge = carve.sdf_round_box(q.sub(carve.at3(0.45, 1.80, 0.0)), carve.at3(0.14, 0.035, 0.045), 0.015)
+    let pauldron = carve.low(carve.sdf_smin_cubic(p_top, p_mid, 0.02), p_ridge)
+    let upper = carve.sdf_capsule(q, carve.at3(0.42, 1.60, 0.0), carve.at3(0.50, 1.24, -0.05), 0.095)
+    let elbow = carve.sdf_sphere(q.sub(carve.at3(0.50, 1.24, -0.05)), 0.105)
+    let fore = carve.sdf_capsule(q, carve.at3(0.50, 1.24, -0.05), carve.at3(0.54, 0.90, 0.12), 0.095)
+    let d = carve.low(pauldron, upper)
+    d = carve.sdf_smin_cubic(d, elbow, 0.02)
+    carve.sdf_smin_cubic(d, fore, 0.02)
+}
+
+priv fn s_shield(p: carve.V3) -> f32 {
+    // Heavy iron buckler mounted on left forearm (x > 0)
+    let buckler = carve.sdf_round_box(p.sub(carve.at3(0.64, 0.98, 0.12)), carve.at3(0.045, 0.26, 0.22), 0.025)
+    let boss = carve.sdf_sphere(p.sub(carve.at3(0.68, 0.98, 0.12)), 0.075)
+    carve.low(buckler, boss)
+}
+
+priv fn s_mace(p: carve.V3) -> f32 {
+    // Right-hand heavy flanged war-mace extending forward (+z) from wrist (-0.54, 0.90, 0.12)
+    let shaft = carve.sdf_capsule(p, carve.at3(-0.54, 0.90, 0.02), carve.at3(-0.54, 0.88, 0.72), 0.042)
+    let head = carve.sdf_round_box(p.sub(carve.at3(-0.54, 0.88, 0.62)), carve.at3(0.115, 0.115, 0.17), 0.025)
+    let flange_v = carve.sdf_round_box(p.sub(carve.at3(-0.54, 0.88, 0.62)), carve.at3(0.025, 0.16, 0.15), 0.012)
+    let flange_h = carve.sdf_round_box(p.sub(carve.at3(-0.54, 0.88, 0.62)), carve.at3(0.16, 0.025, 0.15), 0.012)
+    let d = carve.low(shaft, head)
+    d = carve.low(d, flange_v)
+    carve.low(d, flange_h)
+}

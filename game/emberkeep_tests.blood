@@ -1,0 +1,30 @@
+/// Unit tests for Emberkeep terrain heights, initial state, and save/load invariants.
+namespace game
+
+test "bastion terrace and ramp elevations" {
+    assert (ground_y(0.0, 0.0) - 0.0).abs() < 0.001
+    assert (ground_y(-12.6, 0.0) - 1.2).abs() < 0.001
+    assert (ground_y(12.6, 0.0) - 1.2).abs() < 0.001
+    assert (ground_y(0.0, -13.2) - 1.6).abs() < 0.001
+    let ramp_mid = ground_y(-7.35, 0.0)
+    assert ramp_mid > 0.45 && ramp_mid < 0.75
+}
+
+test "initial game state has 5 hp and 3 sentinels" {
+    let g = Play.start(7, 1)
+    assert g.hp == 5
+    assert g.lit_count() == 0
+    assert g.foes.len() == 3
+    assert !g.boss_awake
+    assert g.state == .Menu
+}
+
+test "save and load preserves best steps safely" {
+    let r = kit.run<Play>(7, 1)
+    r.game.best_steps = 1234
+    let bytes = r.save()
+    let r2 = kit.run<Play>(7, 1)
+    let ok = r2.load(std.bytes.of_str(bytes))
+    assert ok
+    assert r2.game.best_steps == 1234
+}

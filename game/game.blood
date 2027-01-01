@@ -1,0 +1,654 @@
+/// Emberkeep: twilight bastion 3D action game in Blood 0.0.26 and ORC BLOOD.
+namespace game
+
+const LEFT: u32 = 0
+const RIGHT: u32 = 1
+const AHEAD: u32 = 2
+const BACK: u32 = 3
+const JUMP: u32 = 4
+const DASH: u32 = 5
+const STRIKE: u32 = 6
+const RESTART: u32 = 7
+const BEGIN: u32 = 8
+
+const MAX_HP: i32 = 5
+const HERO_STRIKE_STEPS: u32 = 43
+const HERO_HIT_STEP: u32 = 18
+const DASH_STEPS: u32 = 16
+const DASH_COOLDOWN: u32 = 54
+const HERO_HIT_STEPS: u32 = 36
+const HERO_FALL_STEPS: u32 = 69
+
+pub struct Play {
+    seed: u64
+    detail: u32
+    begun: bool = false
+    state: kit.State = .Menu
+    clock: u32 = 100
+    elapsed: u32 = 0
+    ended_at: u32 = 0
+    best_steps: u32 = 0
+
+    hero: kit.Walker
+    warden: kit.Actor
+    hero_yaw: f32 = 0.0
+    hp: i32 = MAX_HP
+    invuln: u32 = 0
+    hurt_at: u32 = 0
+    hero_strike_timer: u32 = 0
+    hero_hit_timer: u32 = 0
+    hero_fall_timer: u32 = 0
+    was_grounded: bool = true
+    air_strike: bool = false
+
+    dash_timer: u32 = 0
+    dash_cooldown: u32 = 0
+    dashed_at: u32 = 0
+    dash_dir: kit.Vec3 = kit.AHEAD
+    dash_buf: kit.EarlyPress = kit.EarlyPress {}
+    strike_buf: kit.EarlyPress = kit.EarlyPress {}
+
+    struck_at: u32 = 0
+    struck_pos: kit.Vec3 = kit.Vec3 {}
+
+    lit: [bool; 3] = [false, false, false]
+    lit_at: [u32; 3] = [0, 0, 0]
+    boss_awake: bool = false
+    banner_text: str = ""
+    banner_until: u32 = 0
+
+    level: Vec<kit.Solid>
+    ways: kit.Ways
+    herd: kit.Herd
+    foes: Vec<Sentinel>
+    shards: Vec<Shard>
+    eye: kit.Follow
+    hit: kit.Impact = kit.Impact.new()
+    tempo: kit.Tempo
+    bars: u64 = 0
+}
+
+fn Play.lit_count(g: Play) -> u32 {
+    let n: u32 = 0
+    for b in g.lit { if b { n += 1 } }
+    n
+}
+
+fn Play.near_unlit_brazier(g: Play) -> Option<u64> {
+    let best_d = 3.2f32
+    let found: Option<u64> = .None
+    for k in 0..BRAZIER_COUNT {
+        if !g.lit[k] {
+            let d = g.hero.at.far_from(brazier_pos(k))
+            if d < best_d { best_d = d ; found = .Some(k) }
+        }
+    }
+    found
+}
+
+fn new_play(seed: u64, detail: u32, best_steps: u32) -> Play {
+    let level = bastion_solids()
+    let start_at = kit.vec3(0.0, 0.0, 6.2)
+    let hero = kit.walker(start_at)
+    hero.steer.speed = 6.2
+    hero.steer.jump_high = 1.45
+    hero.step(kit.Vec3 {}, false, false, level)
+
+    let warden = kit.actor("warden.glb", 2.02, hero.at)
+    warden.ground(level)
+    warden.play("Idle")
+    warden.step(hero.at, kit.AHEAD)
+
+    let eye = kit.follow(hero.at, level)
+    eye.away = 6.6
+    eye.above = 1.55
+    eye.tilt = -0.34
+    eye.lift = 1.4
+    eye.jump_to(hero.at, level)
+
+    let ways = kit.ways(level, 0.5)
+    ways.reach = 60.0
+    let herd = kit.herd(0.5)
+    herd.stops = 1.7
+
+    let foes: Vec<Sentinel> = [
+        make_sentinel(kit.vec3(-8.2, 0.0, 4.4), false, level, 0.8),
+        make_sentinel(kit.vec3(8.2, 0.0, -4.4), false, level, -2.3),
+        make_sentinel(kit.vec3(0.0, 1.6, -10.8), true, level, 3.14159),
+    ]
+
+    Play {
+        seed,
+        detail,
+        best_steps,
+        hero,
+        warden,
+        hero_yaw: 3.14159,
+        level,
+        ways,
+        herd,
+        foes,
+        shards: [],
+        eye,
+        tempo: kit.tempo(96.0, 4),
+    }
+}
+
+impl kit.Game for Play {
+    fn about() -> kit.About {
+        let a = kit.about("Emberkeep")
+            .mouse(.Look)
+            .saves("emberkeep", 1)
+            .model("brazier.glb")
+            .model("dais.glb")
+            .model("pillar.glb")
+            .model("arch.glb")
+            .model("crag.glb")
+            .model("oak.glb")
+            .model("oak_leaf.glb")
+            .model("oak_litter.glb")
+            .action("left", ["KeyA", "ArrowLeft"])
+            .action("right", ["KeyD", "ArrowRight"])
+            .action("ahead", ["KeyW", "ArrowUp"])
+            .action("back", ["KeyS", "ArrowDown"])
+            .action("jump", ["Space"])
+            .action("dash", ["ShiftLeft", "ShiftRight"])
+            .action("strike", ["Mouse0", "KeyF", "KeyJ"])
+            .action("restart", ["KeyR"])
+            .action("begin", ["Enter", "Mouse0", "Space"])
+            .thumbs([JUMP, STRIKE, DASH])
+        register_audio(move a)
+    }
+
+    fn meshes(_level: u32) -> Vec<kit.Mesh> {
+        [court_grass_mesh(), arch_ivy_mesh(), shard_mesh()]
+    }
+
+    fn figures() -> Vec<str> { ["warden.glb", "sentinel.glb"] }
+
+    fn start(seed: u64, level: u32) -> Self { new_play(seed, level, 0) }
+
+    fn save(g: Self, mut s: kit.Save) {
+        s.count("best", g.best_steps.to_i64())
+    }
+
+    fn load(mut g: Self, s: kit.Saved) -> bool {
+        g.best_steps = (s.count("best", 0, 999999) ?? 0).to_u32()
+        true
+    }
+
+    fn scenes() -> Vec<str> { ["title", "combat", "brazier", "boss"] }
+
+    fn scene(mut g: Self, name: str) {
+        if name == "title" { return }
+        g.begun = true
+        g.state = .Playing
+        g.hero_yaw = 0.0
+        if name == "combat" {
+            g.hero.at = kit.vec3(-3.8, 0.0, 1.4)
+            g.hero.step(kit.Vec3 {}, false, false, g.level)
+            g.hero_yaw = 1.05
+            g.eye.yaw = 0.72
+            g.eye.jump_to(g.hero.at, g.level)
+            let f = g.foes[0].clone()
+            f.walker.at = kit.vec3(-5.8, 0.0, 0.4)
+            f.mode = .Windup
+            f.timer = 46
+            f.yaw = 2.0
+            f.slam_at = f.walker.at.plus(kit.way_of(f.yaw, 0.0).times(1.45))
+            f.actor.act("Strike", f.timer)
+            f.actor.step(f.walker.at, kit.way_of(f.yaw, 0.0))
+            g.foes[0] = f
+            g.hero_strike_timer = 16
+            g.warden.act("Strike", 16)
+            g.warden.step(g.hero.at, kit.way_of(g.hero_yaw, 0.0))
+        } else if name == "brazier" {
+            g.lit[0] = true
+            g.lit_at[0] = g.clock - 10
+            g.hero.at = kit.vec3(-10.2, 1.2, 0.4)
+            g.hero.step(kit.Vec3 {}, false, false, g.level)
+            g.hero_yaw = -1.57
+            g.eye.yaw = 1.1
+            g.eye.jump_to(g.hero.at, g.level)
+            g.warden.step(g.hero.at, kit.way_of(g.hero_yaw, 0.0))
+        } else if name == "boss" {
+            g.clock = 500
+            g.lit = [true, true, true]
+            g.lit_at = [g.clock - 200, g.clock - 120, g.clock - 30]
+            g.boss_awake = true
+            g.hero.at = kit.vec3(0.0, 0.0, 4.2)
+            g.hero.step(kit.Vec3 {}, false, false, g.level)
+            g.eye.yaw = 0.25
+            g.eye.jump_to(g.hero.at, g.level)
+            let b = g.foes[2].clone()
+            b.walker.at = kit.vec3(0.0, 0.0, -0.6)
+            b.mode = .Windup
+            b.timer = 44
+            b.yaw = 0.0
+            b.slam_at = b.walker.at.plus(kit.way_of(b.yaw, 0.0).times(1.9))
+            b.actor.act("Strike", b.timer)
+            b.actor.step(b.walker.at, kit.way_of(b.yaw, 0.0))
+            g.foes[2] = b
+            g.warden.step(g.hero.at, kit.AHEAD)
+        }
+    }
+
+    fn step(mut g: Self, raw_i: kit.Input, mut s: kit.Sound) {
+        let .Some(i) = g.hit.step(raw_i) else {
+            step_music(mut g, mut s)
+            return
+        }
+        g.clock += 1
+
+        // Restart or play again
+        let ended_since = g.clock - g.ended_at
+        let retry_now = (g.state == .Won || g.state == .Lost) && ended_since > 48 && (i.pressed(BEGIN) || i.pressed(JUMP))
+        if i.pressed(RESTART) || retry_now {
+            let best = g.best_steps
+            g = new_play(g.seed, g.detail, best)
+            g.begun = true
+            g.state = .Playing
+            g.hero_yaw = 0.0
+            g.warden.step(g.hero.at, kit.AHEAD)
+            step_music(mut g, mut s)
+            return
+        }
+
+        // Title -> Playing
+        if !g.begun {
+            if i.pressed(BEGIN) || i.pressed(AHEAD) || i.pressed(BACK) || i.pressed(LEFT) || i.pressed(RIGHT) || i.pressed(STRIKE) {
+                g.begun = true
+                g.state = .Playing
+                g.hero_yaw = 0.0
+                g.warden.step(g.hero.at, kit.AHEAD)
+            }
+            step_music(mut g, mut s)
+            return
+        }
+
+        // Win / Loss settle animations
+        if g.state == .Won || g.state == .Lost {
+            g.hero.step(kit.Vec3 {}, false, false, g.level)
+            if g.state == .Lost {
+                if g.hero_fall_timer < HERO_FALL_STEPS { g.hero_fall_timer += 1 }
+                g.warden.ground(g.level)
+                g.warden.act("Fall", g.hero_fall_timer)
+                g.warden.step(g.hero.at, kit.way_of(g.hero_yaw, 0.0))
+            } else {
+                g.warden.ground(g.level)
+                g.warden.play("Idle")
+                g.warden.step(g.hero.at, kit.way_of(g.hero_yaw, 0.0))
+            }
+            g.eye.step(g.hero.at, i.now.look_x, i.now.look_y, g.level)
+            step_sentinels(mut g, mut s)
+            step_music(mut g, mut s)
+            return
+        }
+
+        g.elapsed += 1
+        if g.invuln > 0 { g.invuln -= 1 }
+        if g.dash_cooldown > 0 { g.dash_cooldown -= 1 }
+
+        // Hero movement, Jump, Dash, and Strike
+        let wish = kit.wish(i.axis(LEFT, RIGHT), i.axis(BACK, AHEAD), g.eye.yaw)
+        let can_dash = g.dash_timer == 0 && g.dash_cooldown == 0 && g.hero_strike_timer == 0
+        if g.dash_buf.step(i.pressed(DASH), can_dash, 6) {
+            g.dash_timer = 1
+            g.dash_cooldown = DASH_COOLDOWN
+            g.dashed_at = g.clock
+            g.invuln = if g.invuln < 18 { 18 } else { g.invuln }
+            g.dash_dir = if wish.level().length() > 0.1 { wish.level().unit() } else { kit.way_of(g.hero_yaw, 0.0) }
+            g.hero_yaw = kit.yaw_of(g.dash_dir)
+            s.play(.Own(S_DASH), kit.How { loud: 0.6 })
+        }
+
+        let can_strike = g.hero_strike_timer == 0 && g.dash_timer == 0
+        if g.strike_buf.step(i.pressed(STRIKE), can_strike, 6) {
+            g.hero_strike_timer = 1
+            g.air_strike = !g.hero.on_ground()
+            if wish.level().length() > 0.1 {
+                g.hero_yaw = kit.yaw_of(wish.level())
+            }
+            s.play(.Own(S_SWING), kit.How { loud: 0.65, pitch: if g.air_strike { 0.88 } else { 1.0 } })
+        }
+
+        if g.dash_timer > 0 {
+            g.dash_timer += 1
+            g.hero.steer.speed = 14.5
+            g.hero.step(g.dash_dir, false, false, g.level)
+            if g.dash_timer >= DASH_STEPS {
+                g.dash_timer = 0
+                g.hero.steer.speed = 6.2
+            }
+        } else {
+            let move_wish = if g.hero_strike_timer > 0 && g.hero.on_ground() { wish.times(0.32) } else { wish }
+            if g.air_strike && !g.hero.on_ground() && g.hero.steer.velocity.y > -12.0 {
+                g.hero.steer.velocity.y -= 1.1
+            }
+            g.hero.step(move_wish, i.pressed(JUMP), i.holds(JUMP), g.level)
+            if g.hero.steer.jumped {
+                s.play(.Jump, kit.How { loud: 0.45 })
+            }
+            if !g.was_grounded && g.hero.on_ground() {
+                s.play(.Land, kit.How { loud: 0.42 })
+            }
+        }
+        g.was_grounded = g.hero.on_ground()
+
+        // Smooth hero facing when moving
+        let hvel = g.hero.steer.velocity.level()
+        if g.dash_timer == 0 && g.hero_strike_timer == 0 && hvel.length() > 0.4 {
+            g.hero_yaw = kit.turn_towards(g.hero_yaw, kit.yaw_of(hvel), 0.24)
+        }
+
+        // Resolve Warden strike impact at HERO_HIT_STEP (or on landing of an air strike!)
+        let strike_hits = false
+        if g.hero_strike_timer > 0 {
+            g.hero_strike_timer += 1
+            if g.hero_strike_timer == HERO_HIT_STEP || (g.air_strike && g.hero.on_ground() && g.hero_strike_timer >= 10) {
+                strike_hits = true
+                g.air_strike = false
+            }
+            if g.hero_strike_timer >= HERO_STRIKE_STEPS {
+                g.hero_strike_timer = 0
+                g.air_strike = false
+            }
+        }
+        if strike_hits {
+            resolve_hero_strike(mut g, mut s)
+        }
+
+        // Pick up Ember Shards
+        for idx in 0..g.shards.len() {
+            let sh = g.shards[idx]
+            if sh.active && g.hero.at.far_from(sh.at) < 1.35 {
+                sh.active = false
+                g.shards[idx] = sh
+                if g.hp < MAX_HP { g.hp += 1 }
+                s.play(.Own(S_HEAL), kit.How { loud: 0.65 })
+                g.banner_text = "EMBER SHARD RESTORED"
+                g.banner_until = g.clock + 90
+            }
+        }
+
+        // Update Warden figure animation
+        if g.hero_hit_timer > 0 {
+            g.hero_hit_timer += 1
+            if g.hero_hit_timer >= HERO_HIT_STEPS { g.hero_hit_timer = 0 }
+        }
+        g.warden.ground(g.level)
+        if g.hero_hit_timer > 0 {
+            g.warden.act("Hit", g.hero_hit_timer)
+        } else if g.hero_strike_timer > 0 {
+            g.warden.act("Strike", g.hero_strike_timer)
+        } else if g.dash_timer > 0 {
+            g.warden.act("Dash", g.dash_timer)
+        } else if !g.hero.on_ground() {
+            g.warden.play_once("Jump")
+        } else if hvel.length() > 3.6 {
+            g.warden.stride("Run", 1.549, 0.667, 0.0)
+            if g.warden.passes("Run", 0.667, [0.03, 0.37]) {
+                s.play(.Own(S_FOOTSTEP), kit.How { loud: 0.35 })
+            }
+        } else if hvel.length() > 0.25 {
+            g.warden.stride("Walk", 0.605, 1.067, 0.0)
+            if g.warden.passes("Walk", 1.067, [0.13, 0.67]) {
+                s.play(.Own(S_FOOTSTEP), kit.How { loud: 0.28 })
+            }
+        } else {
+            g.warden.play("Idle")
+        }
+        g.warden.step(g.hero.at, kit.way_of(g.hero_yaw, 0.0))
+
+        // Camera & Sentinels
+        g.eye.step(g.hero.at, i.now.look_x, i.now.look_y, g.level)
+        step_sentinels(mut g, mut s)
+        step_music(mut g, mut s)
+    }
+
+    fn draw(g: Self, mut p: kit.Picture) {
+        draw_scene(g, mut p)
+    }
+
+    fn state(g: Self) -> kit.State { g.state }
+
+    fn numbers(g: Self, mut n: kit.Numbers) {
+        n.place("hero", g.hero.at)
+        n.count("hp", g.hp.to_i64())
+        n.count("braziers", g.lit_count().to_i64())
+        n.flag("boss_awake", g.boss_awake)
+        let alive_foes: i64 = 0
+        for f in g.foes { if f.mode != .Dead { alive_foes += 1 } }
+        n.count("foes", alive_foes)
+        n.number("seconds", g.elapsed.to_f32() * kit.STEP)
+        n.flag("dashing", g.dash_timer > 0)
+        n.flag("striking", g.hero_strike_timer > 0)
+    }
+
+    fn auto(g: Self) -> Option<kit.Moves> {
+        if !g.begun { return .Some(kit.Moves { held: kit.holding([BEGIN]) }) }
+        if g.state != .Playing { return .Some(kit.Moves {}) }
+
+        // Dodge incoming Sentinel slam if in danger zone right before impact
+        for f in g.foes {
+            if f.mode == .Windup && f.timer >= 36 && f.timer < SLAM_HIT_STEP {
+                let d = g.hero.at.minus(f.slam_at).level().length()
+                if d <= f.slam_radius + 0.5 && (g.hero.at.y - f.slam_at.y).abs() < 1.0 {
+                    if g.dash_cooldown == 0 && g.clock % 2 == 0 {
+                        return .Some(kit.Moves { held: kit.holding([DASH, BACK]) })
+                    } else if g.hero.on_ground() && g.clock % 2 == 0 {
+                        return .Some(kit.Moves { held: kit.holding([JUMP]) })
+                    }
+                }
+            }
+        }
+
+        // Pick goal: Ember Shard if hurt, else nearest unlit Brazier, else Grand Sentinel
+        let goal = kit.Vec3 {}
+        let want_brazier = false
+        let brazier_idx: u64 = 0
+        let best_dist = 9999.0f32
+
+        if g.hp <= 3 {
+            for sh in g.shards {
+                if sh.active {
+                    let d = g.hero.at.far_from(sh.at)
+                    if d < 9.0 && d < best_dist { best_dist = d ; goal = sh.at }
+                }
+            }
+        }
+
+        if best_dist > 9000.0 {
+            for k in 0..BRAZIER_COUNT {
+                if !g.lit[k] {
+                    let bp = brazier_pos(k)
+                    let d = g.hero.at.far_from(bp)
+                    if d < best_dist { best_dist = d ; goal = bp ; want_brazier = true ; brazier_idx = k }
+                }
+            }
+        }
+
+        let target_foe: Option<kit.Vec3> = .None
+        if best_dist > 9000.0 {
+            for f in g.foes {
+                if f.mode != .Dead {
+                    let d = g.hero.at.far_from(f.walker.at)
+                    if f.boss || d < best_dist {
+                        best_dist = d
+                        goal = f.walker.at
+                        target_foe = .Some(f.walker.at)
+                        if f.boss { break }
+                    }
+                }
+            }
+        }
+
+        // If goal is on a raised terrace and hero is still on the court, align with the ramp entrance first
+        let nav_goal = goal
+        if want_brazier && g.hero.at.y < goal.y - 0.35 {
+            if brazier_idx == 0 && g.hero.at.x > -9.2 && g.hero.at.z.abs() > 1.4 {
+                nav_goal = kit.vec3(-4.2, 0.0, 0.0)
+            } else if brazier_idx == 1 && g.hero.at.x < 9.2 && g.hero.at.z.abs() > 1.4 {
+                nav_goal = kit.vec3(4.2, 0.0, 0.0)
+            } else if brazier_idx == 2 && g.hero.at.z > -9.2 && g.hero.at.x.abs() > 1.6 {
+                nav_goal = kit.vec3(0.0, 0.0, -3.2)
+            }
+        }
+
+        // Use navmesh pathing for clean navigation around pillars and up ramps
+        let ways = g.ways.clone()
+        ways.lead_to(nav_goal)
+        let steer_dir = ways.from(g.hero.at)
+        if steer_dir.level().length() < 0.05 {
+            steer_dir = nav_goal.minus(g.hero.at).level().unit_or(kit.Vec3 {})
+        }
+
+        // Turn camera gently toward movement/goal so wish() stays aligned
+        let desired_yaw = if steer_dir.level().length() > 0.1 { kit.yaw_of(steer_dir) } else { g.eye.yaw }
+        let yaw_diff = kit.turn_between(g.eye.yaw, desired_yaw)
+        let look_x = (-yaw_diff * 0.22).clamp(-0.10, 0.10)
+
+        // Compute local axes from eye.yaw
+        let forward = kit.way_of(g.eye.yaw, 0.0)
+        let right = forward.cross(kit.UP).unit_or(kit.RIGHT)
+        let held: u32 = 0
+        if steer_dir.dot(forward) > 0.18 { held |= kit.holding([AHEAD]) }
+        if steer_dir.dot(forward) < -0.18 { held |= kit.holding([BACK]) }
+        if steer_dir.dot(right) > 0.18 { held |= kit.holding([RIGHT]) }
+        if steer_dir.dot(right) < -0.18 { held |= kit.holding([LEFT]) }
+
+        let can_tap = g.hero_strike_timer == 0 && g.clock % 2 == 0
+        if want_brazier && best_dist < 2.65 && can_tap {
+            held |= kit.holding([STRIKE])
+        } else if target_foe is .Some(fp) && g.hero.at.far_from(fp) < 2.95 && can_tap {
+            held |= kit.holding([STRIKE])
+        } else if can_tap {
+            for f in g.foes {
+                if f.mode != .Dead && f.mode != .Dormant && g.hero.at.far_from(f.walker.at) < 2.55 {
+                    held |= kit.holding([STRIKE])
+                }
+            }
+        }
+        .Some(kit.Moves { held, look_x })
+    }
+
+    fn senses(g: Self, mut s: kit.Senses) {
+        s.me(g.hero.at, g.eye.yaw)
+        let all: Vec<kit.Sensed> = []
+        for k in 0..BRAZIER_COUNT {
+            let st = kit.sensed(brazier_name(k), brazier_pos(k), 1.5).is_now(if g.lit[k] { "lit" } else { "unlit" })
+            all.push(if g.lit[k] { st } else { st.can("ignite", STRIKE, 2.8) })
+        }
+        for k in 0..g.foes.len() {
+            let f = g.foes[k]
+            if f.mode != .Dead {
+                let name = if f.boss { "Grand Sentinel" } else { "Brass Sentinel" }
+                let st_name = if f.mode == .Dormant { "dormant" } else if f.mode == .Windup { "winding up" } else { "hostile" }
+                all.push(kit.sensed(name, f.walker.at, if f.boss { 3.1 } else { 2.4 }).is_now(st_name))
+            }
+        }
+        s.all(all, kit.focus())
+    }
+}
+
+fn resolve_hero_strike(mut g: Play, mut s: kit.Sound) {
+    let forward = kit.way_of(g.hero_yaw, 0.0)
+    let hit_origin = g.hero.at.plus(forward.times(1.15)).plus(kit.vec3(0.0, 0.9, 0.0))
+    let struck_any = false
+    let power: i32 = if g.lit_count() >= 3 { 2 } else { 1 }
+
+    // 1. Check Sun Braziers
+    for k in 0..BRAZIER_COUNT {
+        if !g.lit[k] {
+            let bp = brazier_pos(k)
+            if g.hero.at.far_from(bp) <= 2.95 {
+                g.lit[k] = true
+                g.lit_at[k] = g.clock
+                struck_any = true
+                g.struck_at = g.clock
+                g.struck_pos = bp.plus(kit.vec3(0.0, 1.35, 0.0))
+                if g.hp < MAX_HP { g.hp += 1 }
+                s.play(.Own(S_BELL), kit.How { loud: 0.9, at: .Some(bp), reach: 40.0 })
+                g.hit.lands(0.95)
+                // Knock back nearby Sentinels
+                for j in 0..g.foes.len() {
+                    let f = g.foes[j].clone()
+                    if f.mode != .Dead && f.mode != .Dormant && f.walker.at.far_from(bp) < 5.5 {
+                        let push = f.walker.at.minus(bp).level().unit_or(kit.AHEAD)
+                        f.walker.steer.velocity = push.times(9.0)
+                        f.mode = .Stagger
+                        f.timer = 0
+                        g.foes[j] = f
+                    }
+                }
+                if g.lit_count() == 3 {
+                    g.boss_awake = true
+                    g.banner_text = "THE SUNFORGE AWAKENS  -  SHATTER THE GRAND SENTINEL"
+                    g.banner_until = g.clock + 180
+                    for j in 0..g.foes.len() {
+                        let f = g.foes[j].clone()
+                        if f.boss && f.mode == .Dormant {
+                            f.mode = .Hunt
+                            f.timer = 0
+                            f.cooldown = 30
+                            g.foes[j] = f
+                        }
+                    }
+                } else {
+                    g.banner_text = "${brazier_name(k)} ALIGHT (${g.lit_count()} / 3)"
+                    g.banner_until = g.clock + 120
+                }
+            }
+        }
+    }
+
+    // 2. Check Sentinels in cleave range
+    for k in 0..g.foes.len() {
+        let f = g.foes[k].clone()
+        if f.mode == .Dead || f.mode == .Dormant { continue }
+        let to_foe = f.walker.at.minus(g.hero.at)
+        let flat_d = to_foe.level().length()
+        let dy = to_foe.y.abs()
+        let reach = if f.boss { 3.35f32 } else { 2.95f32 }
+        let dir_dot = to_foe.level().unit_or(forward).dot(forward)
+        if flat_d <= reach && dy < 1.8 && (dir_dot > -0.1 || flat_d < 1.6) {
+            struck_any = true
+            let dmg = power
+            f.hp -= dmg
+            f.flash = 10
+            g.struck_at = g.clock
+            g.struck_pos = f.walker.at.plus(kit.vec3(0.0, 1.2, 0.0))
+            let push = to_foe.level().unit_or(forward)
+            f.walker.steer.velocity = push.times(if f.boss { 4.2 } else { 7.5 })
+            if f.hp <= 0 {
+                f.hp = 0
+                f.mode = .Dead
+                f.timer = 0
+                f.died_at = g.clock
+                s.play(.Own(S_SHATTER), kit.How { loud: 0.9, at: .Some(f.walker.at), reach: 35.0 })
+                g.hit.lands(if f.boss { 1.5 } else { 1.0 })
+                if !f.boss {
+                    g.shards.push(Shard { at: f.walker.at, active: true, born: g.clock })
+                } else {
+                    g.state = .Won
+                    g.ended_at = g.clock
+                    if g.best_steps == 0 || g.elapsed < g.best_steps { g.best_steps = g.elapsed }
+                    s.play(.Win, kit.How { loud: 0.85 })
+                }
+            } else {
+                if !f.boss || f.mode != .Windup {
+                    f.mode = .Stagger
+                    f.timer = 0
+                }
+                s.play(.Own(S_CLANG), kit.How { loud: 0.85, pitch: if f.boss { 0.85 } else { 1.0 }, at: .Some(f.walker.at), reach: 30.0 })
+                g.hit.lands(if f.boss { 0.65 } else { 0.80 })
+            }
+            g.foes[k] = f
+        }
+    }
+
+    if !struck_any && g.hero.on_ground() {
+        // Hammer hits the flagstones cleanly
+        let _ = hit_origin
+    }
+}

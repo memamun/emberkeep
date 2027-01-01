@@ -1,0 +1,55 @@
+/// Monumental ruined stone gateway arch framing the North High Altar.
+namespace models
+
+@derive(Copy)
+pub struct Arch {}
+
+impl carve.Shape for Arch {
+    fn room(f: Self) -> (carve.V3, carve.V3) {
+        (carve.at3(-3.3, -0.05, -0.85), carve.at3(3.3, 6.10, 0.85))
+    }
+    fn grain(f: Self) -> f32 { 0.025 }
+    fn body(f: Self, p: carve.V3) -> f32 {
+        let ax = p.x.abs()
+        let sym = carve.at3(ax, p.y, p.z)
+        // Two massive tapered piers
+        let pier = carve.sdf_round_box(sym.sub(carve.at3(2.35, 1.55, 0.0)), carve.at3(0.58, 1.55, 0.54), 0.04)
+        let footing = carve.sdf_round_box(sym.sub(carve.at3(2.35, 0.18, 0.0)), carve.at3(0.72, 0.18, 0.68), 0.04)
+        let impost = carve.sdf_round_box(sym.sub(carve.at3(2.35, 2.95, 0.0)), carve.at3(0.68, 0.14, 0.64), 0.03)
+        let piers = carve.sdf_smin_cubic(carve.sdf_smin_cubic(pier, footing, 0.025), impost, 0.025)
+
+        // Semicircular arch ring centered at y = 2.95, radius 2.35
+        let dy = p.y - 2.95
+        let ring_p = carve.at3(p.x, dy, p.z)
+        let r = (p.x * p.x + dy * dy).sqrt()
+        let arch_ring = carve.high((r - 2.35).abs() - 0.52, p.z.abs() - 0.52) - 0.03
+        arch_ring = carve.high(arch_ring, -dy)
+
+        // Broken upper ruin profile: left side slightly taller, weathered jagged top
+        let crown = carve.sdf_round_box(p.sub(carve.at3(-0.35, 4.35, 0.0)), carve.at3(1.55, 0.36, 0.56), 0.05)
+        let keystone = carve.sdf_round_box(p.sub(carve.at3(0.0, 4.25, 0.0)), carve.at3(0.28, 0.44, 0.62), 0.03)
+
+        let whole = carve.sdf_smin_cubic(piers, arch_ring, 0.02)
+        whole = carve.sdf_smin_cubic(whole, crown, 0.03)
+        whole = carve.sdf_smin_cubic(whole, keystone, 0.02)
+
+        // Stepped masonry ruin break on the right upper arch
+        let step1 = carve.sdf_round_box(p.sub(carve.at3(1.55, 4.75, 0.0)), carve.at3(0.70, 0.48, 0.85), 0.03)
+        let step2 = carve.sdf_round_box(p.sub(carve.at3(2.25, 4.35, 0.0)), carve.at3(0.55, 0.45, 0.85), 0.03)
+        whole = carve.sdf_smax_cubic(whole, -step1, 0.025)
+        whole = carve.sdf_smax_cubic(whole, -step2, 0.025)
+        whole
+    }
+    fn dist(f: Self, p: carve.V3) -> f32 {
+        stone_dist(f.body(p), p, 73u32)
+    }
+    fn paint(f: Self, at: carve.Place) -> carve.Paint {
+        let p = at.p
+        let key_trim = (p.x.abs() < 0.28 && p.y > 3.85 && p.z.abs() > 0.54)
+        if key_trim {
+            bronze_paint(at, 77u32)
+        } else {
+            stone_paint(at, 0.0, 0.18, 73u32)
+        }
+    }
+}

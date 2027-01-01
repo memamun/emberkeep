@@ -1,0 +1,29 @@
+/// Distant jagged basalt sea-stack / crag rising out of the misty abyss below the bastion.
+namespace models
+
+@derive(Copy)
+pub struct Crag {}
+
+impl carve.Shape for Crag {
+    fn room(f: Self) -> (carve.V3, carve.V3) {
+        (carve.at3(-4.5, -0.2, -4.5), carve.at3(4.5, 13.0, 4.5))
+    }
+    fn grain(f: Self) -> f32 { 0.08 }
+    fn body(f: Self, p: carve.V3) -> f32 {
+        let t = (p.y / 11.5).clamp(0.0, 1.0)
+        let r = 2.8 - 1.9 * t
+        let main = carve.sdf_cylinder(p, carve.at3(0.0, 0.0, 0.0), carve.at3(0.4, 11.4, -0.3), r)
+        let spur = carve.sdf_cylinder(p, carve.at3(-1.4, 0.0, 0.9), carve.at3(-1.8, 7.2, 0.6), 1.45)
+        let d = carve.sdf_smin_cubic(main, spur, 0.35)
+        let crag_noise = carve.layers(p.mul(0.45), 91u32, 3u32)
+        let flakes = carve.sdf_flakes(p.mul(0.75), 95u32, 0.32, 0.0)
+        let raw = (d + 0.55 * crag_noise + 0.25 * flakes) * 0.6
+        carve.high(raw, -p.y)
+    }
+    fn dist(f: Self, p: carve.V3) -> f32 {
+        stone_dist(f.body(p), p, 93u32)
+    }
+    fn paint(f: Self, at: carve.Place) -> carve.Paint {
+        stone_paint(at, 0.0, 0.05, 93u32)
+    }
+}

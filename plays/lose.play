@@ -1,0 +1,9 @@
+# Walk toward the West Sentinel and wait for defeat
+seed 7
+tap begin
+hold ahead+left 100
+until state = lost within 30s
+expect state = lost
+expect hp = 0
+wait 2s
+see lost

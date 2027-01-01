@@ -1,0 +1,39 @@
+/// Carved circular sun-dial stone dais with inset bronze ring for shrines and central court.
+namespace models
+
+@derive(Copy)
+pub struct Dais {}
+
+priv const DAIS_SIDE: [(f32, f32); 8] = [
+    (0.0, 0.0), (1.72, 0.0), (1.72, 0.10), (1.58, 0.16),
+    (1.48, 0.24), (1.42, 0.28), (0.0, 0.28), (0.0, 0.0),
+]
+
+impl carve.Shape for Dais {
+    fn room(f: Self) -> (carve.V3, carve.V3) {
+        (carve.at3(-1.90, -0.04, -1.90), carve.at3(1.90, 0.36, 1.90))
+    }
+    fn grain(f: Self) -> f32 { 0.018 }
+    fn body(f: Self, p: carve.V3) -> f32 {
+        let base = carve.sdf_lathe(p, DAIS_SIDE) - 0.005
+        let q = carve.ring(p, 8.0)
+        let groove = carve.sdf_capsule(q, carve.at3(0.55, 0.28, 0.0), carve.at3(1.38, 0.28, 0.0), 0.018)
+        let ring = carve.sdf_torus(p.sub(carve.at3(0.0, 0.275, 0.0)), 1.05, 0.022)
+        let center = carve.sdf_torus(p.sub(carve.at3(0.0, 0.275, 0.0)), 0.45, 0.018)
+        let d = carve.sdf_smax_cubic(base, -groove, 0.008)
+        d = carve.sdf_smin_cubic(d, ring, 0.006)
+        carve.sdf_smin_cubic(d, center, 0.006)
+    }
+    fn dist(f: Self, p: carve.V3) -> f32 {
+        stone_dist(f.body(p), p, 101u32)
+    }
+    fn paint(f: Self, at: carve.Place) -> carve.Paint {
+        let p = at.p
+        let r = (p.x * p.x + p.z * p.z).sqrt()
+        if p.y > 0.25 && ((r - 1.05).abs() < 0.035 || (r - 0.45).abs() < 0.030) {
+            bronze_paint(at, 105u32)
+        } else {
+            stone_paint(at, 0.0, 0.08, 101u32)
+        }
+    }
+}

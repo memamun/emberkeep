@@ -1,0 +1,511 @@
+/// Scene rendering, twilight lighting, wet reflections, foliage, combat VFX, and HUD for Emberkeep.
+namespace game
+
+const INK: u32 = 0x0D131C
+const PEARL: u32 = 0xF4ECDC
+const GOLD: u32 = 0xFFC857
+const EMBER: u32 = 0xFF6B2B
+const CRIMSON: u32 = 0xE63935
+const JADE: u32 = 0x6EE09A
+
+fn sec_str(steps: u32) -> str { "${steps / 60}.${steps % 60 / 6}" }
+
+fn soft_step(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn draw_scene(g: Play, mut p: kit.Picture) {
+    let t = (g.clock.to_f32() - 1.0 + p.between) * kit.STEP
+    p.time = t
+
+    // Twilight bastion lighting with rich sky-ground separation that warms as Braziers awaken
+    let lit = g.lit_count().to_f32()
+    let dawn = if g.state == .Won { 1.0f32 } else { lit / 4.0 }
+    p.sun = kit.vec3(0.68, 0.38 + 0.14 * dawn, 0.54)
+    p.sun_color = kit.rgb(0xFFCA88).mix(kit.rgb(0xFFE6BA), dawn)
+    p.sky = kit.rgb(0x162C56).mix(kit.rgb(0x36649A), dawn * 0.75)
+    p.horizon = kit.rgb(0x7A6978).mix(kit.rgb(0xD2B496), dawn * 0.85)
+    p.shade = 0.40 + 0.05 * dawn
+    p.vivid = 0.62
+    p.exposure = 1.28 + 0.08 * dawn
+    p.clouds = 0.38
+    p.stars = (0.55 - dawn * 0.50).max(0.0)
+    p.haze = 245.0
+    p.mist = 0.48
+    p.mist_level = -3.0
+    p.mist_high = 2.4
+    p.wind = kit.Wind { strong: 0.55, way: kit.vec3(0.85, 0.0, 0.52) }
+    p.sea = .Some(kit.Sea { level: -12.0, color: kit.rgb(0x10223A), waves: 0.45, clear: 2.0, foam: 1.2 })
+    p.wet = .Some(kit.Wet { level: 0.0, much: 0.46 })
+
+    // Camera (menu uses camera_beside so HUD panel never covers the Warden and Keep)
+    if !g.begun {
+        let orbit = 0.25 * (t * 0.24).sin()
+        let cam_from = kit.vec3(-1.35 + 0.45 * orbit, 1.85, 11.4)
+        let cam_to = kit.vec3(0.0, 1.20, 5.2)
+        p.camera = kit.camera_beside(cam_from, cam_to, 42.0, 0.5)
+    } else if g.state == .Won {
+        let since = (g.clock - g.ended_at).to_f32() * kit.STEP
+        let a = -0.45 + 0.28 * (since * 0.45).sin()
+        let hero_at = g.hero.at
+        let cam_from = hero_at.plus(kit.vec3(5.2 * a.sin(), 1.65, 5.2 * a.cos()))
+        p.camera = kit.camera_beside(cam_from, hero_at.plus(kit.vec3(-1.2, 1.35, 0.0)), 46.0, 0.45)
+    } else {
+        let b = g.hit.between(p)
+        let eye = g.eye.seen(b)
+        p.camera = g.hit.seen(eye, mut p)
+        p.see = .Some(kit.See { at: g.hero.at.plus(kit.vec3(0.0, 1.15, 0.0)), wide: 2.8 })
+    }
+
+    // Distant basalt crags rising out of the misty sea
+    let crag_spots: [(kit.Vec3, f32, f32); 6] = [
+        (kit.vec3(-28.0, -14.0, -24.0), 1.4, 0.4),
+        (kit.vec3(26.0, -15.0, -26.0), 1.6, 1.8),
+        (kit.vec3(-34.0, -16.0, 12.0), 1.5, 2.5),
+        (kit.vec3(32.0, -14.5, 14.0), 1.3, 4.1),
+        (kit.vec3(0.0, -15.5, -42.0), 2.0, 0.9),
+        (kit.vec3(-18.0, -15.0, 32.0), 1.4, 3.2),
+    ]
+    for k in 0..6u64 {
+        let (at, sc, yaw) = crag_spots[k]
+        p.add(kit.Thing {
+            shape: .Model(M_CRAG),
+            at,
+            size: kit.vec3(sc, sc * 1.15, sc),
+            turn: kit.turn_about(kit.UP, yaw),
+            color: kit.rgb(0xA4ACB4),
+        })
+    }
+
+    // Bastion architecture solids (weathered limestone with subtle colour modulation)
+    for idx in 0..g.level.len() {
+        let sol = g.level[idx]
+        // Skip invisible collider proxies for pillars, braziers, arch piers, and oak trunks
+        if idx >= 7 && idx <= 15 { continue }
+        if idx >= g.level.len() - 2 { continue }
+        let tint = if idx == 0 || idx == 1 || idx == 3 || idx == 5 { kit.rgb(0xCFC6B6) } else { kit.rgb(0xBFB5A4) }
+        if sol.form is .Block { half } {
+            p.add(kit.Thing {
+                shape: .Box,
+                at: sol.middle,
+                size: half.times(2.0),
+                turn: sol.turn.then(kit.turn_about(kit.UP, sol.yaw)),
+                color: tint,
+                stuff: .Limestone,
+                old: true,
+                seed: (idx + 1).to_u32(),
+            })
+        }
+    }
+
+    // Central Sun-Dial Dais
+    p.add(kit.Thing {
+        shape: .Model(M_DAIS),
+        at: kit.vec3(0.0, 0.0, 0.0),
+        size: kit.vec3(1.15, 0.65, 1.15),
+        color: kit.rgb(0xEAE2D2),
+    })
+
+    // 4 Court Pillars (opens: true so camera never loses the player behind a column)
+    for k in 0..4u64 {
+        let ps = pillar_spots()
+        p.add(kit.Thing {
+            shape: .Model(M_PILLAR),
+            at: ps[k],
+            turn: kit.turn_about(kit.UP, k.to_f32() * 1.57),
+            color: kit.rgb(0xE8DFCE),
+            opens: true,
+        })
+    }
+
+    // Monumental ruined North Arch
+    p.add(kit.Thing {
+        shape: .Model(M_ARCH),
+        at: kit.vec3(0.0, 1.6, -15.2),
+        color: kit.rgb(0xEBE2D2),
+    })
+
+    // Stone coping & parapet merlons + ramp side curbs so terraces read as carved masonry
+    let trim_spots: [(kit.Vec3, kit.Vec3); 10] = [
+        (kit.vec3(-9.5, 1.22, -2.18), kit.vec3(0.45, 0.42, 4.4)),
+        (kit.vec3(-9.5, 1.22, 2.18), kit.vec3(0.45, 0.42, 4.4)),
+        (kit.vec3(9.5, 1.22, -2.18), kit.vec3(0.45, 0.42, 4.4)),
+        (kit.vec3(9.5, 1.22, 2.18), kit.vec3(0.45, 0.42, 4.4)),
+        (kit.vec3(-2.6, 1.62, -9.5), kit.vec3(4.2, 0.42, 0.45)),
+        (kit.vec3(2.6, 1.62, -9.5), kit.vec3(4.2, 0.42, 0.45)),
+        (kit.vec3(-15.75, 2.16, -2.2), kit.vec3(0.62, 0.28, 1.6)),
+        (kit.vec3(-15.75, 2.16, 2.2), kit.vec3(0.62, 0.28, 1.6)),
+        (kit.vec3(15.75, 2.16, -2.2), kit.vec3(0.62, 0.28, 1.6)),
+        (kit.vec3(15.75, 2.16, 2.2), kit.vec3(0.62, 0.28, 1.6)),
+    ]
+    for k in 0..10u64 {
+        let (tat, tsz) = trim_spots[k]
+        p.add(kit.Thing {
+            shape: .Box,
+            at: tat,
+            size: tsz,
+            color: kit.rgb(0xB8AE9D),
+            stuff: .Limestone,
+            old: true,
+            seed: (40 + k).to_u32(),
+        })
+    }
+
+    // Grass tufts & creeping ivy
+    p.add(kit.Thing { shape: .Own(MESH_GRASS), at: kit.Vec3 {}, stuff: .Grass, sway: 0.08, casts: false })
+    p.add(kit.Thing { shape: .Own(MESH_IVY), at: kit.Vec3 {}, stuff: .Leaves, thin: true, sway: 0.05, casts: false })
+
+    // Gnarled twilight oak trees + falling & fallen autumn leaves
+    let oaks = oak_spots()
+    for k in 0..2u64 {
+        p.add(kit.Thing {
+            shape: .Model(M_OAK),
+            at: oaks[k],
+            size: kit.vec3(0.78, 0.78, 0.78),
+            turn: kit.turn_about(kit.UP, if k == 0 { 0.4 } else { 2.5 }),
+            sway: 0.30,
+            season: 0.79,
+            opens: true,
+        })
+    }
+    p.leaves_fall(g.seed, oak_sheds(), kit.Thing { shape: .Model(M_OAK_LEAF), at: kit.Vec3 {}, stuff: .Leaves, thin: true }, 160u32, { (x: f32, z: f32) -> f32 => ground_y(x, z) })
+    p.leaves_lie(g.seed, oak_sheds(), kit.Thing { shape: .Model(M_OAK_LITTER), at: kit.Vec3 {}, stuff: .Leaves }, 70u32, { (x: f32, z: f32) -> f32 => ground_y(x, z) })
+
+    // 3 Sun Braziers on daises
+    for k in 0..BRAZIER_COUNT {
+        let bp = brazier_pos(k)
+        p.add(kit.Thing {
+            shape: .Model(M_DAIS),
+            at: bp,
+            size: kit.vec3(0.75, 0.65, 0.75),
+            color: kit.rgb(0xE8DFCE),
+        })
+        let is_lit = g.lit[k]
+        p.add(kit.Thing {
+            shape: .Model(M_BRAZIER),
+            at: bp.plus(kit.vec3(0.0, 0.18, 0.0)),
+            color: kit.rgb(0xF5EBDC),
+        })
+        let fire_at = bp.plus(kit.vec3(0.0, 1.48, 0.0))
+        if is_lit {
+            let flicker = 1.0 + 0.12 * (t * 9.0 + k.to_f32() * 2.1).sin()
+            p.lamps.push(kit.Lamp {
+                at: fire_at.plus(kit.vec3(0.0, 0.45, 0.0)),
+                color: kit.rgb(0xFF9C38),
+                reach: 16.0,
+                bright: 3.1 * flicker,
+                casts: true,
+                clear: 0.95,
+                priority: true,
+            })
+            p.stream(g.seed + k, "flame$k", fire_at, kit.Burst {
+                look: .Spark,
+                count: 28u32,
+                speed: 2.6,
+                life: 0.95,
+                size: 0.13,
+                color: kit.rgb(0xFFAE3D),
+                bright: 5.5,
+                falls: -2.2,
+                way: kit.UP,
+                spread: 0.42,
+            })
+            p.stream(g.seed + k + 10, "smoke$k", fire_at.plus(kit.vec3(0.0, 0.3, 0.0)), kit.Burst {
+                look: .Smoke,
+                count: 10u32,
+                speed: 1.4,
+                life: 1.8,
+                size: 0.24,
+                color: kit.rgb(0x524844),
+                bright: 0.7,
+                falls: -0.9,
+                way: kit.UP,
+                spread: 0.35,
+            })
+            let age = (g.clock - g.lit_at[k]).to_f32() * kit.STEP
+            if age < 1.3 {
+                p.burst(g.seed + k + 100, "ignite$k", fire_at, age, kit.Burst {
+                    look: .Spark,
+                    count: 42u32,
+                    speed: 6.5,
+                    life: 1.1,
+                    size: 0.11,
+                    color: kit.rgb(0xFFD264),
+                    bright: 7.0,
+                    falls: 4.0,
+                    way: kit.UP,
+                    spread: 0.85,
+                })
+            }
+        } else {
+            // Subtle dim coal beacon on unlit braziers so player spots shrines across the court
+            let pulse = 0.75 + 0.25 * (t * 2.8 + k.to_f32()).sin()
+            p.lamps.push(kit.Lamp {
+                at: fire_at,
+                color: kit.rgb(0xE86A28),
+                reach: 5.5,
+                bright: 0.85 * pulse,
+                priority: true,
+            })
+            p.stream(g.seed + k + 20, "coal$k", fire_at, kit.Burst {
+                look: .Dust,
+                count: 8u32,
+                speed: 0.9,
+                life: 1.3,
+                size: 0.06,
+                color: kit.rgb(0xFF8C38),
+                bright: 3.4 * pulse,
+                falls: -0.8,
+                way: kit.UP,
+                spread: 0.35,
+            })
+        }
+    }
+
+    // Dropped Ember Shards
+    for idx in 0..g.shards.len() {
+        let sh = g.shards[idx]
+        if !sh.active { continue }
+        let bob = 0.10 * (t * 3.4 + idx.to_f32()).sin()
+        let pos = sh.at.plus(kit.vec3(0.0, 0.55 + bob, 0.0))
+        p.add(kit.Thing {
+            shape: .Own(MESH_SHARD),
+            at: pos,
+            turn: kit.turn_about(kit.UP, t * 2.1 + idx.to_f32()),
+            color: kit.rgb(0xFF9C38),
+            glow: 2.2,
+            lights: false,
+        })
+        p.lamps.push(kit.Lamp { at: pos, color: kit.rgb(0xFF8C32), reach: 4.5, bright: 1.1 })
+    }
+
+    // Player Warden
+    let warden_glow = if g.lit_count() >= 3 { 1.4f32 } else if g.hero_strike_timer > 0 { 0.8 } else { 0.25 }
+    p.actor(g.warden)
+    if g.invuln > 0 && (g.invuln / 4) % 2 == 1 {
+        // Subtle spark pulse on hit invulnerability
+        p.sprite_on(g.warden, "chest", kit.Sprite { look: .Dust, at: kit.Vec3 {}, tail: kit.Vec3 {}, size: 0.35, color: kit.rgb(0xFFE0A0), bright: 2.5, fade: 0.45 })
+    }
+    if g.hero_strike_timer > 0 || g.lit_count() >= 3 {
+        let trail_col = if g.lit_count() >= 3 { kit.rgb(0xFFD25A) } else { kit.rgb(0xFF983C) }
+        p.sweep(g.warden, "haft", kit.vec3(0.55, 0.0, 0.0), kit.vec3(0.84, 0.0, 0.0), trail_col, 1.4 + warden_glow)
+        p.lamp_on(g.warden, "haft", kit.Lamp { at: kit.vec3(0.70, 0.0, 0.0), color: trail_col, reach: 5.5, bright: 1.1 * warden_glow })
+    }
+    if g.dash_timer > 0 {
+        let dash_age = (g.clock - g.dashed_at).to_f32() * kit.STEP
+        p.burst(g.seed + g.dashed_at.to_u64(), "dash", g.hero.at.plus(kit.vec3(0.0, 0.5, 0.0)), dash_age, kit.Burst {
+            look: .Spark,
+            count: 16u32,
+            speed: 3.4,
+            life: 0.35,
+            size: 0.07,
+            color: kit.rgb(0xFFB85C),
+            bright: 4.5,
+            falls: 1.0,
+            way: kit.UP,
+            spread: 0.9,
+        })
+    }
+
+    // Sentinels & Boss
+    let floor_flat = kit.turn_about(kit.RIGHT, std.f32.HALF_PI)
+    for k in 0..g.foes.len() {
+        let f = g.foes[k]
+        p.actor(f.actor)
+        if f.mode != .Dead {
+            let core_color = if f.boss { kit.rgb(0xFF5A24) } else { kit.rgb(0xFF8832) }
+            let core_bright = if f.mode == .Dormant { 0.35f32 } else if f.mode == .Windup { 2.6 } else { 1.3 }
+            p.lamp_on(f.actor, "chest", kit.Lamp {
+                at: kit.vec3(0.0, 0.0, 0.25),
+                color: core_color,
+                reach: if f.boss { 7.0 } else { 4.5 },
+                bright: core_bright,
+            })
+            if f.mode == .Dormant {
+                // Dormant ward ring on floor
+                p.ring(f.walker.at.plus(kit.vec3(0.0, 0.06, 0.0)), floor_flat, 1.5, 0.05, kit.rgb(0xD48A3B), 1.4)
+            }
+            if !f.boss && f.hp < f.max_hp {
+                p.bar_at(f.walker.at.plus(kit.vec3(0.0, 2.75, 0.0)), 7.5, 1.0, f.hp.to_f32() / f.max_hp.to_f32(), kit.rgb(0xE85A38))
+            }
+        }
+        // Telegraphed danger ring while winding up
+        if f.mode == .Windup && f.timer <= SLAM_HIT_STEP {
+            let k_prog = (f.timer.to_f32() / SLAM_HIT_STEP.to_f32()).clamp(0.0, 1.0)
+            let ring_at = kit.vec3(f.slam_at.x, ground_y(f.slam_at.x, f.slam_at.z) + 0.05, f.slam_at.z)
+            let danger = kit.rgb(0xFF3B24)
+            p.ring(ring_at, floor_flat, f.slam_radius, 0.075, danger, 3.6)
+            p.ring(ring_at, floor_flat, 0.25 + (f.slam_radius - 0.25) * k_prog, 0.06, kit.rgb(0xFFA84C), 2.8)
+        }
+        // Slam impact dust & sparks
+        if f.slam_fx_at > 0 {
+            let age = (g.clock - f.slam_fx_at).to_f32() * kit.STEP
+            if age < 0.9 {
+                p.burst(g.seed + k + f.slam_fx_at.to_u64(), "slam$k", f.slam_at.plus(kit.vec3(0.0, 0.12, 0.0)), age, kit.Burst {
+                    look: .Smoke,
+                    count: 22u32,
+                    speed: 5.5,
+                    life: 0.75,
+                    size: 0.30,
+                    color: kit.rgb(0x9E9080),
+                    bright: 0.9,
+                    falls: 0.6,
+                    way: kit.UP,
+                    spread: 0.9,
+                })
+                p.burst(g.seed + k + 500 + f.slam_fx_at.to_u64(), "slamsp$k", f.slam_at.plus(kit.vec3(0.0, 0.12, 0.0)), age, kit.Burst {
+                    look: .Spark,
+                    count: 24u32,
+                    speed: 7.0,
+                    life: 0.55,
+                    size: 0.08,
+                    color: kit.rgb(0xFF8C32),
+                    bright: 6.5,
+                    falls: 9.0,
+                    way: kit.UP,
+                    spread: 0.9,
+                })
+            }
+        }
+        // Death shatter burst
+        if f.died_at > 0 {
+            let age = (g.clock - f.died_at).to_f32() * kit.STEP
+            if age < 1.4 {
+                p.burst(g.seed + k + 900, "die$k", f.walker.at.plus(kit.vec3(0.0, 1.0, 0.0)), age, kit.Burst {
+                    look: .Spark,
+                    count: 38u32,
+                    speed: 6.8,
+                    life: 1.2,
+                    size: 0.10,
+                    color: kit.rgb(0xFFB44C),
+                    bright: 7.0,
+                    falls: 7.5,
+                    way: kit.UP,
+                    spread: 0.95,
+                })
+            }
+        }
+    }
+
+    // Hero strike impact spark burst
+    if g.struck_at > 0 {
+        let age = (g.clock - g.struck_at).to_f32() * kit.STEP
+        if age < 0.55 {
+            p.burst(g.seed + g.struck_at.to_u64(), "hitspark", g.struck_pos, age, kit.Burst {
+                look: .Spark,
+                count: 26u32,
+                speed: 6.2,
+                life: 0.45,
+                size: 0.08,
+                color: kit.rgb(0xFFD56B),
+                bright: 7.5,
+                falls: 8.0,
+                way: kit.UP,
+                spread: 0.95,
+            })
+        }
+    }
+
+    // Ambient twilight floating dust motes over the court
+    p.motes(g.seed, "ash", g.hero.at.plus(kit.vec3(0.0, 1.5, 0.0)), kit.vec3(18.0, 5.0, 18.0), 48u32, kit.rgb(0xFFBE74), 1.4)
+
+    draw_hud(mut p.words, g, t)
+}
+
+fn draw_hud(mut w: kit.Words, g: Play, t: f32) {
+    let ink = kit.rgb(INK)
+    let pearl = kit.rgb(PEARL)
+    let gold = kit.rgb(GOLD)
+
+    if !g.begun {
+        w.box(.Left, 6.0, 0.0, 86.0, 72.0, 3.0, ink.faded(0.76))
+        w.text(.Left, 12.0, -24.0, 13.5, gold, "EMBERKEEP")
+        w.box(.Left, 12.0, -15.0, 68.0, 0.45, 0.2, gold.faded(0.7))
+        w.text(.Left, 12.0, -9.0, 4.4, pearl, "Ignite the three Sun Braziers.")
+        w.text(.Left, 12.0, -3.5, 4.4, pearl, "Shatter the Grand Sentinel.")
+        hud_key(mut w, 12.0, 6.0, 14.0, "WASD")
+        w.text(.Left, 28.0, 6.0, 4.2, pearl, "Move")
+        hud_key(mut w, 44.0, 6.0, 16.0, "Space")
+        w.text(.Left, 62.0, 6.0, 4.2, pearl, "Jump")
+        hud_key(mut w, 12.0, 14.0, 14.0, "Shift")
+        w.text(.Left, 28.0, 14.0, 4.2, pearl, "Dash")
+        hud_key(mut w, 44.0, 14.0, 21.0, "Click / F")
+        w.text(.Left, 67.0, 14.0, 4.2, pearl, "Strike")
+        let pulse = 0.88 + 0.12 * (t * 3.0).sin()
+        w.text(.Left, 12.0, 25.5, 4.9, gold.faded(pulse), "Click or press Enter to begin")
+        return
+    }
+
+    if g.state == .Won {
+        let since = g.clock - g.ended_at
+        if since < 36 { return }
+        let k = soft_step(36.0, 68.0, since.to_f32())
+        w.box(.BottomLeft, 6.0, 6.0, 84.0, 34.0, 3.0, ink.faded(0.78 * k))
+        w.text(.BottomLeft, 11.0, 28.0, 7.6, gold.faded(k), "THE SUNFORGE STANDS")
+        w.text(.BottomLeft, 11.0, 20.5, 4.8, pearl.faded(k), "Cleared in ${sec_str(g.elapsed)}s")
+        w.text(.BottomLeft, 11.0, 14.8, 4.2, pearl.faded(k * 0.8), if g.best_steps == g.elapsed { "New best time" } else { "Best: ${sec_str(g.best_steps)}s" })
+        w.text(.BottomLeft, 11.0, 8.8, 4.8, gold.faded(k * (0.90 + 0.10 * (t * 3.0).sin())), "Press Enter or R to play again")
+        return
+    }
+
+    if g.state == .Lost {
+        let since = g.clock - g.ended_at
+        if since < 24 { return }
+        let k = soft_step(24.0, 48.0, since.to_f32())
+        w.box(.Bottom, 0.0, 8.0, 96.0, 24.0, 3.0, ink.faded(0.80 * k))
+        w.text(.Bottom, 0.0, 20.0, 8.2, kit.rgb(0xFF8A6A).faded(k), "THE EMBERS FADE")
+        w.text(.Bottom, 0.0, 11.5, 4.8, gold.faded(k * (0.90 + 0.10 * (t * 3.0).sin())), "Press Enter or R to rise again")
+        return
+    }
+
+    // Top-Left: Forge Health pips + Dash cooldown bar
+    w.box(.TopLeft, 3.0, 3.0, 40.0, 13.5, 2.0, ink.faded(0.72))
+    w.text(.TopLeft, 5.5, 4.6, 4.0, pearl.faded(0.85), "WARDEN")
+    for k in 0..MAX_HP {
+        let col = if k < g.hp { kit.rgb(EMBER) } else { pearl.faded(0.20) }
+        w.box(.TopLeft, 5.5 + k.to_f32() * 6.8, 9.2, 5.6, 2.2, 0.7, col)
+    }
+    let dash_fill = 1.0 - (g.dash_cooldown.to_f32() / DASH_COOLDOWN.to_f32()).clamp(0.0, 1.0)
+    w.bar(.TopLeft, 5.5, 13.2, 33.0, 1.1, dash_fill, if dash_fill > 0.99 { gold } else { pearl.faded(0.55) })
+
+    // Top-Right: Brazier count + objective (fill left-to-right visually)
+    let lit = g.lit_count()
+    w.box(.TopRight, 3.0, 3.0, 58.0, 13.5, 2.0, ink.faded(0.72))
+    let obj = if g.boss_awake { "SHATTER GRAND SENTINEL" } else { "BRAZIERS  $lit / 3" }
+    w.text(.TopRight, 5.5, 4.8, 4.2, gold, obj)
+    for k in 0..BRAZIER_COUNT {
+        let col = if g.lit[k] { kit.rgb(GOLD) } else { pearl.faded(0.22) }
+        let slot = (BRAZIER_COUNT - 1 - k).to_f32()
+        w.box(.TopRight, 6.0 + slot * 5.2, 10.2, 3.6, 3.6, 1.8, col)
+    }
+    w.text(.TopRight, 24.5, 10.4, 4.0, pearl.faded(0.85), sec_str(g.elapsed))
+
+    // Grand Sentinel Boss Health Bar at top-center when awake
+    if g.boss_awake {
+        for f in g.foes {
+            if f.boss && f.mode != .Dead {
+                w.box(.Top, 0.0, 3.0, 62.0, 9.0, 2.0, ink.faded(0.74))
+                w.text(.Top, 0.0, 4.2, 4.0, kit.rgb(0xFF9C54), "GRAND SENTINEL")
+                w.bar(.Top, 0.0, 8.8, 54.0, 1.6, f.hp.to_f32() / f.max_hp.to_f32(), kit.rgb(CRIMSON))
+            }
+        }
+    }
+
+    // Contextual Brazier prompt or event banner
+    if g.near_unlit_brazier() is .Some(bidx) {
+        w.box(.Bottom, 0.0, 4.0, 64.0, 8.0, 2.0, ink.faded(0.74))
+        w.text(.Bottom, 0.0, 6.0, 4.2, gold, "Strike to ignite ${brazier_name(bidx)}")
+    } else if g.banner_until > g.clock {
+        let fade = ((g.banner_until - g.clock).to_f32() / 30.0).clamp(0.0, 1.0)
+        w.box(.Bottom, 0.0, 4.5, 76.0, 8.5, 2.0, ink.faded(0.72 * fade))
+        w.text(.Bottom, 0.0, 6.5, 4.5, gold.faded(fade), g.banner_text)
+    }
+}
+
+fn hud_key(mut w: kit.Words, x: f32, y: f32, wide: f32, name: str) {
+    w.box(.Left, x, y + 0.4, wide, 5.6, 1.1, kit.rgb(0x886832))
+    w.box(.Left, x, y, wide, 5.2, 1.1, kit.rgb(0xF2E2BD))
+    let tw = w.width(3.8, name) ?? (name.len().to_f32() * 2.1)
+    w.text(.Left, x + (wide - tw) * 0.5, y, 3.8, kit.rgb(INK), name)
+}

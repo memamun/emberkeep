@@ -1,0 +1,81 @@
+/// Shared procedural materials for Emberkeep's weathered stone, bronze, and forged iron.
+namespace models
+
+pub fn stone_dist(base: f32, p: carve.V3, seed: u32) -> f32 {
+    let coarse = carve.layers(p.mul(2.4), seed, 3u32)
+    let grain = carve.Noise { seed: seed + 11 }.perlin3(p.x * 64.0, p.y * 64.0, p.z * 64.0).value
+    let pits = carve.ramp(0.28, 0.08, carve.cells(p.mul(36.0), seed + 23))
+    let flake = carve.sdf_flakes(p.mul(5.5), seed + 37, 0.28, 0.0)
+    base + 0.0028 * coarse + 0.0007 * grain - 0.0018 * pits + 0.0032 * flake
+}
+
+pub fn stone_paint(at: carve.Place, foot_y: f32, moss_bias: f32, seed: u32) -> carve.Paint {
+    let p = at.p
+    let patch = carve.layers(p.mul(1.9), seed + 3, 4u32)
+    let streak = carve.Noise { seed: seed + 17 }.perlin3(p.x * 16.0, p.y * 3.2, p.z * 16.0).value
+    let specks = carve.layers(p.mul(18.0), seed + 29, 3u32)
+    let warm = carve.V3.srgb(152u8, 143u8, 128u8)
+    let cool = carve.V3.srgb(108u8, 112u8, 116u8)
+    let pale = carve.V3.srgb(196u8, 187u8, 168u8)
+    let soot = carve.V3.srgb(42u8, 39u8, 36u8)
+    let moss_c = carve.V3.srgb(68u8, 92u8, 46u8)
+
+    let base = carve.blend(cool, warm, carve.ramp(-0.35, 0.35, patch))
+    let worn = carve.held(at.edge * 0.9 + 0.18 * specks, 0.0, 0.55)
+    let dirt = carve.held((1.0 - at.open) * 1.15 + 0.55 * carve.ramp(foot_y + 0.22, foot_y, p.y) + 0.25 * carve.ramp(0.15, 0.55, streak), 0.0, 0.86)
+    let moss = carve.held((at.n.y - 0.42 + moss_bias) * 1.4 + 0.45 * patch - (1.0 - at.open) * 0.2, 0.0, 0.72)
+
+    let col = carve.blend(base, pale, worn)
+    col = carve.blend(col, soot, dirt)
+    col = carve.blend(col, moss_c, moss)
+    carve.Paint {
+        color: col.mul(0.80 + 0.32 * at.open),
+        rough: carve.held(0.84 - 0.24 * worn + 0.12 * dirt + 0.06 * specks, 0.45, 0.97),
+        metal: 0.0,
+    }
+}
+
+pub fn bronze_paint(at: carve.Place, seed: u32) -> carve.Paint {
+    let p = at.p
+    let grain = carve.layers(p.mul(14.0), seed, 3u32)
+    let patina_noise = carve.layers(p.mul(5.0), seed + 9, 3u32)
+    let dark_bronze = carve.V3.srgb(92u8, 66u8, 38u8)
+    let bright_bronze = carve.V3.srgb(198u8, 152u8, 82u8)
+    let verdigris = carve.V3.srgb(74u8, 128u8, 108u8)
+    let soot = carve.V3.srgb(38u8, 30u8, 24u8)
+
+    let rub = carve.held(at.edge * 1.15 + 0.22 * grain, 0.0, 0.90)
+    let tarnish = carve.held((1.0 - at.open) * 1.1 + 0.25 * grain, 0.0, 0.85)
+    let patina = carve.held((1.0 - at.open) * 0.65 + 0.4 * patina_noise - rub * 0.7, 0.0, 0.65)
+
+    let col = carve.blend(dark_bronze, bright_bronze, rub)
+    col = carve.blend(col, verdigris, patina * 0.65)
+    col = carve.blend(col, soot, tarnish * 0.7)
+    carve.Paint {
+        color: col.mul(0.82 + 0.32 * at.open),
+        rough: carve.held(0.56 - 0.26 * rub + 0.24 * patina + 0.15 * tarnish, 0.24, 0.86),
+        metal: carve.held(0.92 - 0.50 * patina - 0.30 * tarnish, 0.20, 0.96),
+    }
+}
+
+pub fn iron_paint(at: carve.Place, seed: u32) -> carve.Paint {
+    let p = at.p
+    let hammer = carve.layers(p.mul(22.0), seed, 3u32)
+    let score = carve.Noise { seed: seed + 5 }.perlin3(p.x * 68.0 + p.y * 120.0, p.y * 16.0, p.z * 54.0).value
+    let nicks = carve.ramp(0.15, 0.45, score)
+    let dark = carve.V3.srgb(46u8, 49u8, 55u8)
+    let steel = carve.V3.srgb(122u8, 128u8, 136u8)
+    let edge_c = carve.V3.srgb(198u8, 202u8, 208u8)
+    let soot = carve.V3.srgb(26u8, 25u8, 27u8)
+
+    let wear = carve.held(at.edge * 1.15 + 0.35 * nicks + 0.16 * hammer, 0.0, 0.92)
+    let dirt = carve.held((1.0 - at.open) * 1.05 + 0.28 * hammer, 0.0, 0.88)
+    let col = carve.blend(dark, steel, 0.45 + 0.35 * hammer)
+    col = carve.blend(col, edge_c, wear * 0.72)
+    col = carve.blend(col, soot, dirt * 0.78)
+    carve.Paint {
+        color: col.mul(0.80 + 0.34 * at.open),
+        rough: carve.held(0.58 - 0.28 * wear + 0.24 * dirt, 0.26, 0.88),
+        metal: carve.held(0.85 - 0.35 * dirt, 0.35, 0.94),
+    }
+}

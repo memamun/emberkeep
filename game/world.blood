@@ -1,0 +1,233 @@
+/// Bastion geometry, collision solids, foliage meshes, and shrine coordinates for Emberkeep.
+namespace game
+
+const M_BRAZIER: u32 = 0
+const M_DAIS: u32 = 1
+const M_PILLAR: u32 = 2
+const M_ARCH: u32 = 3
+const M_CRAG: u32 = 4
+const M_OAK: u32 = 5
+const M_OAK_LEAF: u32 = 6
+const M_OAK_LITTER: u32 = 7
+
+const MESH_GRASS: u32 = 0
+const MESH_IVY: u32 = 1
+const MESH_SHARD: u32 = 2
+
+const BRAZIER_COUNT: u64 = 3
+
+fn brazier_pos(idx: u64) -> kit.Vec3 {
+    if idx == 0 { kit.vec3(-12.6, 1.2, 0.0) }
+    else if idx == 1 { kit.vec3(12.6, 1.2, 0.0) }
+    else { kit.vec3(0.0, 1.6, -13.2) }
+}
+
+fn brazier_name(idx: u64) -> str {
+    if idx == 0 { "West Brazier" }
+    else if idx == 1 { "East Brazier" }
+    else { "North Altar Brazier" }
+}
+
+fn ground_y(x: f32, z: f32) -> f32 {
+    if x < -9.5 && z.abs() <= 4.0 { return 1.2 }
+    if x > 9.5 && z.abs() <= 4.0 { return 1.2 }
+    if z < -9.5 && x.abs() <= 6.5 { return 1.6 }
+    if x <= -5.2 && x >= -9.5 && z.abs() <= 2.0 {
+        return ((-5.2 - x) / 4.3).clamp(0.0, 1.0) * 1.2
+    }
+    if x >= 5.2 && x <= 9.5 && z.abs() <= 2.0 {
+        return ((x - 5.2) / 4.3).clamp(0.0, 1.0) * 1.2
+    }
+    if z <= -4.2 && z >= -9.5 && x.abs() <= 2.4 {
+        return ((-4.2 - z) / 5.3).clamp(0.0, 1.0) * 1.6
+    }
+    0.0
+}
+
+fn bastion_solids() -> Vec<kit.Solid> {
+    let stone = kit.Surface { tag: 1, grip: 1.0 }
+    let s: Vec<kit.Solid> = [
+        // 0: Main court floor (24 x 24 m, top at y = 0)
+        kit.block(kit.vec3(0.0, -0.6, 0.0), kit.vec3(24.0, 1.2, 24.0)).of(stone),
+        // 1: West terrace (top at y = 1.2)
+        kit.block(kit.vec3(-12.75, 0.6, 0.0), kit.vec3(6.5, 1.2, 8.0)).of(stone),
+        // 2: West ramp
+        kit.ramp(kit.vec3(-5.2, 0.0, 0.0), kit.vec3(-9.5, 1.2, 0.0), 4.0, 0.36).of(stone),
+        // 3: East terrace (top at y = 1.2)
+        kit.block(kit.vec3(12.75, 0.6, 0.0), kit.vec3(6.5, 1.2, 8.0)).of(stone),
+        // 4: East ramp
+        kit.ramp(kit.vec3(5.2, 0.0, 0.0), kit.vec3(9.5, 1.2, 0.0), 4.0, 0.36).of(stone),
+        // 5: North High Altar terrace (top at y = 1.6)
+        kit.block(kit.vec3(0.0, 0.8, -13.0), kit.vec3(13.0, 1.6, 7.0)).of(stone),
+        // 6: Grand North ramp
+        kit.ramp(kit.vec3(0.0, 0.0, -4.2), kit.vec3(0.0, 1.6, -9.5), 4.8, 0.40).of(stone),
+    ]
+    // 4 weathered court columns
+    for p in pillar_spots() {
+        s.push(kit.cylinder(p.plus(kit.vec3(0.0, 2.0, 0.0)), 0.52, 4.0).of(stone))
+    }
+    // 3 Brazier shrine pedestals
+    for k in 0..BRAZIER_COUNT {
+        let bp = brazier_pos(k)
+        s.push(kit.cylinder(bp.plus(kit.vec3(0.0, 0.78, 0.0)), 0.66, 1.56).of(stone))
+    }
+    // North Arch piers
+    s.push(kit.block(kit.vec3(-2.35, 3.3, -15.2), kit.vec3(1.25, 3.4, 1.25)).of(stone))
+    s.push(kit.block(kit.vec3(2.35, 3.3, -15.2), kit.vec3(1.25, 3.4, 1.25)).of(stone))
+
+    // Low perimeter parapets so nobody falls off the bastion while keeping open abyss views
+    s.push(kit.block(kit.vec3(0.0, 0.42, 11.75), kit.vec3(24.0, 0.84, 0.5)).of(stone))
+    s.push(kit.block(kit.vec3(-11.75, 0.42, 8.0), kit.vec3(0.5, 0.84, 8.0)).of(stone))
+    s.push(kit.block(kit.vec3(11.75, 0.42, 8.0), kit.vec3(0.5, 0.84, 8.0)).of(stone))
+    s.push(kit.block(kit.vec3(-11.75, 0.42, -8.0), kit.vec3(0.5, 0.84, 8.0)).of(stone))
+    s.push(kit.block(kit.vec3(11.75, 0.42, -8.0), kit.vec3(0.5, 0.84, 8.0)).of(stone))
+    s.push(kit.block(kit.vec3(-9.2, 0.42, -11.75), kit.vec3(5.6, 0.84, 0.5)).of(stone))
+    s.push(kit.block(kit.vec3(9.2, 0.42, -11.75), kit.vec3(5.6, 0.84, 0.5)).of(stone))
+    // West terrace perimeter
+    s.push(kit.block(kit.vec3(-15.75, 1.62, 0.0), kit.vec3(0.5, 0.84, 8.0)).of(stone))
+    s.push(kit.block(kit.vec3(-12.75, 1.62, -3.75), kit.vec3(6.5, 0.84, 0.5)).of(stone))
+    s.push(kit.block(kit.vec3(-12.75, 1.62, 3.75), kit.vec3(6.5, 0.84, 0.5)).of(stone))
+    // East terrace perimeter
+    s.push(kit.block(kit.vec3(15.75, 1.62, 0.0), kit.vec3(0.5, 0.84, 8.0)).of(stone))
+    s.push(kit.block(kit.vec3(12.75, 1.62, -3.75), kit.vec3(6.5, 0.84, 0.5)).of(stone))
+    s.push(kit.block(kit.vec3(12.75, 1.62, 3.75), kit.vec3(6.5, 0.84, 0.5)).of(stone))
+    // North Altar rear & side curbs
+    s.push(kit.block(kit.vec3(0.0, 2.02, -16.25), kit.vec3(13.0, 0.84, 0.5)).of(stone))
+    s.push(kit.block(kit.vec3(-6.25, 2.02, -13.0), kit.vec3(0.5, 0.84, 7.0)).of(stone))
+    s.push(kit.block(kit.vec3(6.25, 2.02, -13.0), kit.vec3(0.5, 0.84, 7.0)).of(stone))
+
+    // Oak trunks at corners of the court
+    for t in oak_spots() {
+        s.push(kit.cylinder(t.plus(kit.vec3(0.0, 2.0, 0.0)), 0.55, 4.0).of(stone))
+    }
+    s
+}
+
+fn pillar_spots() -> [kit.Vec3; 4] {
+    [
+        kit.vec3(-5.6, 0.0, -5.0),
+        kit.vec3(5.6, 0.0, -5.0),
+        kit.vec3(-6.0, 0.0, 5.4),
+        kit.vec3(6.0, 0.0, 5.4),
+    ]
+}
+
+fn oak_spots() -> [kit.Vec3; 2] {
+    [
+        kit.vec3(-9.8, 0.0, -9.8),
+        kit.vec3(9.8, 0.0, -9.8),
+    ]
+}
+
+fn oak_sheds() -> Vec<kit.Shed> {
+    let spots = oak_spots()
+    [
+        kit.Shed { at: spots[0], reach: 5.5, low: 2.5, high: 10.5, season: 0.78, rich: 3.0 },
+        kit.Shed { at: spots[1], reach: 5.5, low: 2.5, high: 10.5, season: 0.81, rich: 3.0 },
+    ]
+}
+
+/// Grass tufts tucked along pillar bases, shrine steps, and parapet edges so no seam stays bare.
+fn court_grass_mesh() -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let r = kit.dice(42, "grass")
+    let lush = kit.rgb(0x6C8B3C)
+    let dry = kit.rgb(0x9C783B)
+    for p in pillar_spots() {
+        for k in 0..8u32 {
+            let a = k.to_f32() * std.f32.TAU / 8.0 + r.range_f32(-0.2, 0.2)
+            let d = r.range_f32(0.56, 0.88)
+            let h = r.range_f32(0.14, 0.26)
+            kit.tuft(mut m, mut r, p.plus(kit.vec3(a.cos() * d, 0.0, a.sin() * d)), h, 14u32, lush, dry)
+        }
+    }
+    for k in 0..BRAZIER_COUNT {
+        let bp = brazier_pos(k)
+        for j in 0..10u32 {
+            let a = j.to_f32() * std.f32.TAU / 10.0 + 0.15
+            let d = r.range_f32(1.52, 1.85)
+            let h = r.range_f32(0.12, 0.22)
+            kit.tuft(mut m, mut r, bp.plus(kit.vec3(a.cos() * d, 0.0, a.sin() * d)), h, 12u32, lush, dry)
+        }
+    }
+    for k in 0..32u32 {
+        let x = r.range_f32(-11.2, 11.2)
+        let z = if k < 16 { 11.25 - r.range_f32(0.0, 0.45) } else { -11.25 + r.range_f32(0.0, 0.45) }
+        if x.abs() > 2.8 {
+            let h = r.range_f32(0.14, 0.26)
+            kit.tuft(mut m, mut r, kit.vec3(x, 0.0, z), h, 14u32, lush, dry)
+        }
+    }
+    for k in 0..18u32 {
+        let a = k.to_f32() * std.f32.TAU / 18.0
+        let d = r.range_f32(1.58, 1.92)
+        let h = r.range_f32(0.10, 0.20)
+        kit.tuft(mut m, mut r, kit.vec3(a.cos() * d, 0.0, a.sin() * d), h, 10u32, lush, dry)
+    }
+    m
+}
+
+/// Ivy creeping up the North Arch piers and corner columns.
+fn arch_ivy_mesh() -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let leaf = kit.Leaf {
+        long: 0.22,
+        wide: 0.60,
+        many: 45.0,
+        deep: 0.18,
+        up: -0.35,
+        color: kit.rgb(0x527634),
+        dark: kit.rgb(0x283E1E),
+        young: kit.rgb(0x88A042),
+        dry: kit.rgb(0xA47134),
+        fresh: 0.20,
+        old: 0.18,
+    }
+    let left_path = [
+        kit.vec3(-2.35, 1.65, -14.62),
+        kit.vec3(-2.55, 2.80, -14.62),
+        kit.vec3(-2.25, 4.10, -14.62),
+        kit.vec3(-1.45, 5.20, -14.62),
+    ]
+    let left_out = [kit.vec3(0.0, 0.0, 1.0), kit.vec3(0.0, 0.0, 1.0), kit.vec3(0.0, 0.0, 1.0), kit.vec3(0.0, 0.0, 1.0)]
+    kit.ivy_along(mut m, left_path, left_out, leaf, 101)
+
+    let right_path = [
+        kit.vec3(2.35, 1.65, -14.62),
+        kit.vec3(2.55, 2.65, -14.62),
+        kit.vec3(2.30, 3.70, -14.62),
+    ]
+    let right_out = [kit.vec3(0.0, 0.0, 1.0), kit.vec3(0.0, 0.0, 1.0), kit.vec3(0.0, 0.0, 1.0)]
+    kit.ivy_along(mut m, right_path, right_out, leaf, 202)
+    m
+}
+
+/// Faceted glowing Ember Shard crystal dropped by defeated Sentinels.
+fn shard_mesh() -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let c = kit.rgb(0xFF9C38).light()
+    let top = kit.vec3(0.0, 0.36, 0.0)
+    let bot = kit.vec3(0.0, -0.22, 0.0)
+    let r = 0.16f32
+    let ring: [kit.Vec3; 4] = [
+        kit.vec3(r, 0.06, 0.0),
+        kit.vec3(0.0, 0.06, r),
+        kit.vec3(-r, 0.06, 0.0),
+        kit.vec3(0.0, 0.06, -r),
+    ]
+    for k in 0..4u64 {
+        let a = ring[k]
+        let b = ring[(k + 1) % 4]
+        let n_up = a.minus(top).cross(b.minus(top)).unit_or(kit.UP)
+        let n_dn = b.minus(bot).cross(a.minus(bot)).unit_or(kit.UP)
+        let ia = m.painted(a, n_up, c)
+        let ib = m.painted(b, n_up, c)
+        let it = m.painted(top, n_up, c.times(1.3))
+        m.join(it, ib, ia)
+        let ja = m.painted(a, n_dn, c.times(0.8))
+        let jb = m.painted(b, n_dn, c.times(0.8))
+        let jbot = m.painted(bot, n_dn, c.times(0.6))
+        m.join(jbot, ja, jb)
+    }
+    m
+}
